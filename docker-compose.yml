@@ -1,0 +1,32 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: travelos-backend
+    ports:
+      - "8000:8000"
+    volumes:
+      - travelos-data:/app/data
+    environment:
+      - PYTHONUNBUFFERED=1
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: travelos-frontend
+    ports:
+      - "3000:3000"
+    # URL backend hanya dibaca oleh server Next.js (route handler proxy),
+    # sehingga nama service Docker "backend" bisa dipakai tanpa terekspos
+    # ke browser. Jangan pakai prefix NEXT_PUBLIC_ untuk nilai ini.
+    environment:
+      - BACKEND_URL=http://backend:8000
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  travelos-data:

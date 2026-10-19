@@ -1,0 +1,36 @@
+# Travel OS Backend Requirements
+# Python 3.11+ required
+
+# Web Framework
+fastapi>=0.109.0
+uvicorn[standard]>=0.27.0
+
+# Web Scraping & Browser Automation
+playwright==1.41.0
+# playwright-stealth is not available on PyPI - stealth is optional
+requests==2.31.0
+
+# Security & Cryptography
+cryptography==42.0.0
+
+# Database (SQLite is part of Python standard library)
+# sqlite3 is included with Python
+
+# Configuration (.env loader; a minimal fallback parser exists in src/config.py)
+python-dotenv>=1.0.0
+
+# AI/ML
+ollama>=0.1.0
+
+# OCR
+pytesseract==0.3.10
+
+# Async HTTP
+aiohttp==3.9.1
+
+# Image Processing (for OCR)
+Pillow>=11.0.0
+
+# Testing
+pytest==8.0.0
+pytest-asyncio==0.23.8
