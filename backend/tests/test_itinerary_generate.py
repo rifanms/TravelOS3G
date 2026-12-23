@@ -80,7 +80,7 @@ class _StubCacheFetcher:
     def __init__(self, result):
         self._result = result
 
-    async def ensure_destination(self, destination, categories=None):
+    async def ensure_destination(self, destination, categories=None, wait_seconds=0.0):
         return self._result
 
 

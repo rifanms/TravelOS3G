@@ -22,6 +22,7 @@ import time
 from typing import Any, Dict, List, Optional, Set
 
 from ..config import get_config
+from ..observability import MetricsRegistry, log_event
 from ..providers.base import (
     KIND_FLIGHT,
     KIND_HOTEL,
@@ -31,6 +32,11 @@ from ..providers.base import (
     ProviderStatus,
 )
 from ..providers.registry import build_providers
+from ..providers.resilience import (
+    CircuitBreakerRegistry,
+    RetryPolicy,
+    run_with_retry,
+)
 from .transport_scrapers import (
     IndonesianTransportService,
     LOCAL_CATALOG_SOURCE,
@@ -73,6 +79,13 @@ class ScraperOrchestrator:
         self.providers = (
             providers if providers is not None else build_providers(self.config)
         )
+        provider_cfg = self.config.providers
+        # Registry per-instance: tes tidak saling mempengaruhi state breaker.
+        self.breakers = CircuitBreakerRegistry(
+            failure_threshold=getattr(provider_cfg, "breaker_failure_threshold", 3),
+            recovery_seconds=getattr(provider_cfg, "breaker_recovery_seconds", 60.0),
+        )
+        self.metrics = MetricsRegistry()
 
     # ------------------------------------------------------------------
     # Generator katalog lokal (eksplisit; BUKAN jalur endpoint default)
@@ -278,50 +291,196 @@ class ScraperOrchestrator:
                 offers.extend(provider_offers)
                 statuses.append(status)
 
+            log_event(
+                logger,
+                "provider_aggregate",
+                kinds=sorted(kinds) if kinds else "all",
+                called=len(selected),
+                ok=sum(1 for status in statuses if status.get("ok")),
+                failed=sum(
+                    1
+                    for status in statuses
+                    if status.get("configured") and not status.get("ok")
+                ),
+                skipped=sum(1 for status in statuses if status.get("skipped")),
+                offers=len(offers),
+            )
+
         return offers, statuses
 
     async def _run_one(
         self, provider: Any, **kwargs
     ) -> tuple[List[Offer], Dict[str, Any]]:
+        """Jalankan satu provider: breaker → retry → timeout proporsional."""
+        provider_cfg = self.config.providers
+        breaker = self.breakers.get(provider.name)
+        timeout = provider_cfg.timeout_for_kind(getattr(provider, "kind", ""))
+        kind = getattr(provider, "kind", "unknown")
+
+        snapshot = breaker.snapshot()
+        if not breaker.allow_request():
+            retry_after = snapshot.get("retry_after_seconds")
+            wait_note = (
+                f"; coba lagi ~{retry_after:.0f}s lagi" if retry_after else ""
+            )
+            log_event(
+                logger,
+                "provider_skipped",
+                level=logging.WARNING,
+                provider=provider.name,
+                kind=kind,
+                reason="circuit_open",
+                retry_after_seconds=retry_after,
+            )
+            return [], ProviderStatus(
+                name=provider.name,
+                kind=kind,
+                configured=True,
+                ok=False,
+                error=f"Circuit breaker terbuka{wait_note}",
+                breaker_state=snapshot.get("state"),
+                skipped=True,
+                timeout_seconds=timeout,
+            ).to_dict()
+
+        policy = RetryPolicy(
+            max_attempts=max(int(getattr(provider_cfg, "retry_attempts", 1)), 0) + 1,
+            base_delay_seconds=float(
+                getattr(provider_cfg, "retry_backoff_seconds", 0.5)
+            ),
+            max_delay_seconds=float(
+                getattr(provider_cfg, "retry_max_backoff_seconds", 4.0)
+            ),
+        )
+        metrics = self.metrics.get(provider.name)
+        attempts_made = 0
         started = time.perf_counter()
-        timeout = float(getattr(self.config.providers, "timeout_seconds", 8.0))
+
+        async def _attempt() -> List[Offer]:
+            nonlocal attempts_made
+            attempts_made += 1
+            return await asyncio.wait_for(provider.search(**kwargs), timeout=timeout)
+
+        def _on_retry(attempt: int, delay: float, exc: BaseException) -> None:
+            metrics.record_retry()
+            log_event(
+                logger,
+                "provider_retry",
+                level=logging.WARNING,
+                provider=provider.name,
+                kind=kind,
+                next_attempt=attempt + 1,
+                delay_seconds=round(delay, 2),
+                error=f"{type(exc).__name__}: {exc}",
+            )
 
         try:
-            offers = await asyncio.wait_for(provider.search(**kwargs), timeout=timeout)
-        except asyncio.TimeoutError:
+            offers, _ = await run_with_retry(
+                _attempt, policy, on_retry=_on_retry
+            )
+        except BaseException as exc:  # noqa: BLE001 - dilaporkan sebagai status
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            timed_out = isinstance(exc, asyncio.TimeoutError)
+            if timed_out:
+                error_text = f"timeout > {timeout:g}s"
+            elif isinstance(exc, ProviderError):
+                error_text = str(exc)
+            else:
+                error_text = f"{type(exc).__name__}: {exc}"
+
+            breaker.record_failure(exc)
+            metrics.record_failure(error_text, latency_ms, timeout=timed_out)
+            log_event(
+                logger,
+                "provider_call",
+                level=logging.WARNING,
+                provider=provider.name,
+                kind=kind,
+                ok=False,
+                latency_ms=latency_ms,
+                attempts=attempts_made,
+                timeout_seconds=timeout,
+                error=error_text,
+                breaker_state=breaker.state,
+            )
             return [], ProviderStatus(
                 name=provider.name,
-                kind=provider.kind,
+                kind=kind,
                 configured=True,
                 ok=False,
-                error=f"timeout > {timeout:.0f}s",
-            ).to_dict()
-        except ProviderError as exc:
-            return [], ProviderStatus(
-                name=provider.name,
-                kind=provider.kind,
-                configured=True,
-                ok=False,
-                error=str(exc),
-            ).to_dict()
-        except Exception as exc:
-            return [], ProviderStatus(
-                name=provider.name,
-                kind=provider.kind,
-                configured=True,
-                ok=False,
-                error=f"{type(exc).__name__}: {exc}",
+                latency_ms=latency_ms,
+                error=error_text,
+                attempts=attempts_made,
+                breaker_state=breaker.state,
+                timeout_seconds=timeout,
             ).to_dict()
 
         latency_ms = int((time.perf_counter() - started) * 1000)
+        breaker.record_success()
+        metrics.record_success(latency_ms, len(offers))
+        log_event(
+            logger,
+            "provider_call",
+            provider=provider.name,
+            kind=kind,
+            ok=True,
+            latency_ms=latency_ms,
+            offer_count=len(offers),
+            attempts=attempts_made,
+            timeout_seconds=timeout,
+            breaker_state=breaker.state,
+        )
         return offers, ProviderStatus(
             name=provider.name,
-            kind=provider.kind,
+            kind=kind,
             configured=True,
             ok=True,
             latency_ms=latency_ms,
             offer_count=len(offers),
+            attempts=attempts_made,
+            breaker_state=breaker.state,
+            timeout_seconds=timeout,
         ).to_dict()
+
+    def providers_status(self) -> List[Dict[str, Any]]:
+        """Status kesehatan provider (tanpa jaringan) untuk panel UI.
+
+        Menggabungkan health statis (konfigurasi) dengan state runtime:
+        circuit breaker + metrik in-memory sejak proses backend berjalan.
+        """
+        items: List[Dict[str, Any]] = []
+        for provider in self.providers:
+            item = provider.health().to_dict()
+            breaker = self.breakers.get(provider.name).snapshot()
+            item["breaker"] = breaker
+            item["metrics"] = self.metrics.get(provider.name).to_dict()
+            item["available"] = bool(item.get("configured")) and breaker["state"] != "open"
+            items.append(item)
+        return items
+
+    def resilience_info(self) -> Dict[str, Any]:
+        """Ringkasan kebijakan ketahanan yang sedang aktif (untuk transparansi)."""
+        provider_cfg = self.config.providers
+        return {
+            "retry_attempts": int(getattr(provider_cfg, "retry_attempts", 1)),
+            "retry_backoff_seconds": float(
+                getattr(provider_cfg, "retry_backoff_seconds", 0.5)
+            ),
+            "retry_max_backoff_seconds": float(
+                getattr(provider_cfg, "retry_max_backoff_seconds", 4.0)
+            ),
+            "breaker_failure_threshold": int(
+                getattr(provider_cfg, "breaker_failure_threshold", 3)
+            ),
+            "breaker_recovery_seconds": float(
+                getattr(provider_cfg, "breaker_recovery_seconds", 60.0)
+            ),
+            "timeouts_seconds": {
+                "flight": provider_cfg.timeout_for_kind("flight"),
+                "train": provider_cfg.timeout_for_kind("train"),
+                "hotel": provider_cfg.timeout_for_kind("hotel"),
+            },
+        }
 
     @staticmethod
     def _error_status(provider: Any, exc: BaseException) -> Dict[str, Any]:

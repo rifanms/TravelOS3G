@@ -1,8 +1,17 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import ResultPhoto from '../components/ResultPhoto';
+import { photoKey, placePhotoSelector } from '../lib/result-photos';
+import BookingLink from '../components/BookingLink';
+import { PublishedBaseTariffs, PublishedFares, PublishedHotels } from '../components/PublishedRates';
+import { hasPublishedRailClasses, publishedBaseTariffs, publishedFares, publishedHotels, publishedRoutesFor } from '../data/published-rates';
+import { guidePlacesFor } from '../data/guide-places';
+import { compareTickets, ticketPlatform } from '../lib/ticket-comparison';
+
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import PriceCard from '../components/PriceCard';
+import TravelLoading, { type TravelMode } from '../components/TravelLoading';
 import {
   Train,
   Plane,
@@ -11,14 +20,11 @@ import {
   Landmark,
   MapPin,
   Clock,
-  Star,
   ExternalLink,
   Sparkles,
   ArrowRight,
   Filter,
   CheckCircle2,
-  Tag,
-  AlertTriangle,
 } from 'lucide-react';
 import { sanitizeAndValidateTrainList } from '../lib/trainValidator';
 
@@ -28,9 +34,12 @@ export default function ResultsPage() {
   const [query, setQuery] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'all' | 'transport' | 'hotel' | 'attraction' | 'culinary'>('all');
-  const [transportFilter, setTransportFilter] = useState<'all' | 'train' | 'flight'>('all');
+  const [transportFilter, setTransportFilter] = useState<TravelMode>('all');
   const [notification, setNotification] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [expandedLodging, setExpandedLodging] = useState(false);
+  const [expandedCulinary, setExpandedCulinary] = useState(false);
+  const [expandedAttractions, setExpandedAttractions] = useState(false);
 
   useEffect(() => {
     try {
@@ -38,7 +47,11 @@ export default function ResultsPage() {
       const storedQuery = sessionStorage.getItem('searchQuery');
       if (stored && storedQuery) {
         setData(JSON.parse(stored));
-        setQuery(JSON.parse(storedQuery));
+        const parameters = JSON.parse(storedQuery);
+        setQuery(parameters);
+        if (['train', 'flight', 'ship'].includes(parameters?.transportType)) {
+          setTransportFilter(parameters.transportType);
+        }
       }
     } catch (err) {
       console.error('Error loading search results:', err);
@@ -120,15 +133,34 @@ export default function ResultsPage() {
     }
   };
 
+  // Muat ulang otomatis (maks. 2 kali) saat backend masih mengambil data
+  // tempat OSM, supaya pengguna tidak perlu menekan tombol manual.
+  const autoRefreshAttempts = useRef(0);
+  useEffect(() => {
+    if (loading) return;
+    if (!data?.places?.loading) {
+      autoRefreshAttempts.current = 0;
+      return;
+    }
+    if (autoRefreshAttempts.current >= 2) return;
+    const timer = setTimeout(() => {
+      autoRefreshAttempts.current += 1;
+      handleRefreshData();
+    }, 2500);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, loading]);
+
   if (loading) {
     return (
-      <div className="bg-zinc-50 dark:bg-zinc-950 min-h-screen py-16 flex items-center justify-center">
-        <div className="text-center">
-          <div className="w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-4" />
-          <p className="text-zinc-600 dark:text-zinc-400 font-medium">
-            Memuat perbandingan harga & rekomendasi bergambar...
-          </p>
-        </div>
+      <div className="bg-zinc-50 dark:bg-zinc-950 min-h-screen py-16 px-4 flex items-center justify-center">
+        <TravelLoading
+          mode={(query?.transportType as TravelMode) || 'all'}
+          variant="card"
+          className="max-w-md"
+          label="Menyiapkan hasil pencarian..."
+          detail="Memuat perbandingan tiket kereta & pesawat serta rekomendasi tempat."
+        />
       </div>
     );
   }
@@ -138,7 +170,7 @@ export default function ResultsPage() {
       <div className="bg-zinc-50 dark:bg-zinc-950 min-h-screen py-16">
         <div className="max-w-4xl mx-auto px-4 text-center">
           <div className="w-16 h-16 rounded-2xl bg-blue-50 dark:bg-blue-900/40 text-blue-600 flex items-center justify-center mx-auto mb-4 text-2xl font-bold">
-            🔍
+            Cari
           </div>
           <h1 className="text-3xl font-bold text-zinc-900 dark:text-white mb-2">
             Belum Ada Data Pencarian
@@ -148,7 +180,7 @@ export default function ResultsPage() {
           </p>
           <button
             onClick={() => router.push('/search')}
-            className="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 px-8 rounded-2xl shadow-lg transition-all"
+            className="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 px-8 rounded-2xl shadow-lg transition-colors"
           >
             Mulai Cari Tiket
           </button>
@@ -164,25 +196,79 @@ export default function ResultsPage() {
   const hotels = data.hotels || [];
   const hotelBookingLinks = data.hotel_booking_links || [];
   const hotelNote = data.hotel_note || null;
-  const attractions = data.attractions || data.venues || [];
-  const culinary = data.culinary || [];
-  const comparison = data.comparison_summary || {};
-  // Simulasi HANYA bila backend menandainya demikian. Ketiadaan provider live
-  // adalah kondisi berbeda dan ditampilkan dengan pesan tersendiri.
-  const isSimulated = data?.is_simulated === true;
-  const isNoLiveProvider = !isSimulated && data?.source_verified !== true;
+  // Tempat dari Panduan 71 rute 45 tujuan ditampilkan bersama tempat OSM,
+  // tanpa duplikat nama.
+  const guidePlaces = guidePlacesFor(destination);
+  const mergeGuide = (places: any[], category: 'attraction' | 'culinary') => {
+    const seen = new Set(places.map((place: any) => (place.name || '').trim().toLowerCase()));
+    const extra = guidePlaces
+      .filter((place) => place.category === category && !seen.has(place.name.trim().toLowerCase()))
+      .map((place) => ({
+        name: place.name,
+        description: place.kind,
+        ...(category === 'culinary' ? { specialty: place.kind } : {}),
+        location: place.address,
+        maps_url: place.mapsUrl,
+        category: category === 'culinary' ? 'Kuliner' : 'Wisata',
+        provider: 'panduan_71_rute',
+        data_source: 'panduan_71_rute',
+      }));
+    return [...places, ...extra];
+  };
+  const attractions = mergeGuide(data.attractions || data.venues || [], 'attraction');
+  const culinary = mergeGuide(data.culinary || [], 'culinary');
+  const lodging = data.lodging || [];
+  const placePhoto = placePhotoSelector([...lodging, ...culinary, ...attractions, ...hotels]);
+  // Default hanya tampilkan kartu yang benar-benar punya foto; sisanya di balik
+  // tombol "Lihat semua" supaya tidak ada kartu kosong berserakan.
+  const withPhoto = (places: any[]) => places.filter((place) => Boolean(placePhoto(place)));
+  const culinaryWithPhoto = withPhoto(culinary);
+  const attractionsWithPhoto = withPhoto(attractions);
+  const lodgingWithPhoto = withPhoto(lodging);
+  const visibleCulinary = expandedCulinary ? culinary : culinaryWithPhoto;
+  const visibleAttractions = expandedAttractions ? attractions : attractionsWithPhoto;
+  const visibleLodging = expandedLodging ? lodging : lodgingWithPhoto;
+  const references = publishedFares(origin, destination);
+  const baseTariffs = publishedBaseTariffs(origin, destination);
+  const routeSources = publishedRoutesFor(origin, destination);
+  const hotelReferences = publishedHotels(destination);
+  const referenceCounts = {
+    train: references.filter((fare) => fare.mode === 'train').length,
+    flight: references.filter((fare) => fare.mode === 'flight').length,
+    ship: references.filter((fare) => fare.mode === 'ship').length,
+  };
+  const visibleReferences = references.filter((fare) => transportFilter === 'all' || fare.mode === transportFilter);
 
   // Filter transport
-  const filteredTrains = transportFilter === 'flight' ? [] : trains;
-  const filteredFlights = transportFilter === 'train' ? [] : flights;
+  const filteredTrains = transportFilter === 'flight' || transportFilter === 'ship' ? [] : [...trains].sort((a, b) => Number(a.price) - Number(b.price));
+  const filteredFlights = transportFilter === 'train' || transportFilter === 'ship' ? [] : [...flights].sort((a, b) => Number(a.price) - Number(b.price));
   const totalTransportCount = filteredTrains.length + filteredFlights.length;
+  const ticketPhotoCandidates = [...filteredTrains, ...filteredFlights].map((ticket) => ({
+    name: [ticket.train_number || ticket.train_name, ticket.flight_number, ticket.airline].filter(Boolean).join(' '),
+    image_url: ticket.image_url as string | undefined,
+  }));
+  const ticketPhoto = placePhotoSelector(ticketPhotoCandidates);
+  const shownTicketPhotos = new Set<string>();
+  const distinctTicketPhoto = (index: number) => {
+    const source = ticketPhoto(ticketPhotoCandidates[index]);
+    const key = photoKey(source);
+    if (!key || shownTicketPhotos.has(key)) return undefined;
+    shownTicketPhotos.add(key);
+    return source;
+  };
+  const ticketModes = [
+    { mode: 'train', label: 'Kereta', offers: filteredTrains },
+    { mode: 'flight', label: 'Pesawat', offers: filteredFlights },
+  ] as const;
+  const departureFrom = query?.dateFrom || data.dateFrom || data.date;
+  const departureTo = query?.dateTo || data.dateTo;
 
   return (
     <div className="bg-zinc-50 dark:bg-zinc-950 min-h-screen py-8">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Notifikasi Pop-up */}
         {notification && (
-          <div className="fixed top-20 right-6 z-50 bg-emerald-600 text-white px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-2 animate-bounce">
+          <div className="fixed top-20 right-6 z-50 bg-emerald-600 text-white px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-2">
             <CheckCircle2 className="w-5 h-5" />
             <span className="font-bold text-sm">{notification}</span>
           </div>
@@ -204,14 +290,15 @@ export default function ResultsPage() {
                 {origin} <span className="text-zinc-400">→</span> {destination}
               </h1>
               <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-                Ditemukan {trains.length} opsi kereta, {flights.length} opsi pesawat, {hotels.length} penginapan, dan {attractions.length + culinary.length} spot wisata & kuliner khas.
+                Ada {trains.length + flights.length} penawaran tiket, {references.length} referensi tarif, serta rekomendasi di kota tujuan.
+                {data.is_simulated === true && ' Data simulasi.'}
               </p>
             </div>
 
             <div className="flex gap-2">
               <button
                 onClick={() => router.push('/search')}
-                className="px-4 py-2.5 text-xs font-bold rounded-2xl bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 transition-all cursor-pointer"
+                className="px-4 py-2.5 text-xs font-bold rounded-2xl bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 transition-colors cursor-pointer"
               >
                 Ubah Pencarian
               </button>
@@ -225,7 +312,7 @@ export default function ResultsPage() {
                     }`
                   )
                 }
-                className="px-5 py-2.5 text-xs font-bold rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white shadow-lg shadow-blue-500/25 transition-all flex items-center gap-1.5 cursor-pointer"
+                className="bg-blue-700 px-5 py-2.5 text-xs font-bold rounded-2xl text-white shadow-lg shadow-blue-500/25 transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>Buat Itinerary Bergambar</span>
@@ -234,55 +321,25 @@ export default function ResultsPage() {
           </div>
         </div>
 
-        {/* BANNER SUMBER DATA */}
-        {(isSimulated || isNoLiveProvider) && (
-          <div className="mb-8 border border-amber-400/70 dark:border-amber-600/50 bg-amber-50 dark:bg-amber-950/30 rounded-3xl p-5 sm:p-6">
-            <div className="flex items-start gap-3">
-              <div className="w-8 h-8 shrink-0 rounded-lg bg-amber-500 text-zinc-900 flex items-center justify-center">
-                <AlertTriangle className="w-4 h-4" />
-              </div>
-              <div>
-                <h2 className="text-base sm:text-lg font-black text-zinc-900 dark:text-white">
-                  {isSimulated
-                    ? 'Data SIMULASI — bukan penawaran nyata'
-                    : 'Tidak ada provider tiket live yang aktif'}
-                </h2>
-                <p className="text-xs sm:text-sm text-zinc-700 dark:text-zinc-300 mt-1">
-                  {data?.data_source_note ||
-                    (isSimulated
-                      ? 'Harga, jadwal, dan ketersediaan berasal dari katalog lokal Travel OS (simulasi), bukan dari penyedia tiket nyata.'
-                      : 'Travel OS tidak menampilkan harga simulasi. Periksa harga terkini melalui tautan pencarian resmi di bawah.')}
-                </p>
-                <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-2">
-                  Sumber data halaman ini:{' '}
-                  <b>{data?.data_source || 'tidak diketahui'}</b>. Travel OS tidak
-                  mengarang harga — periksa harga resmi langsung di situs
-                  masing-masing.
-                </p>
-              </div>
-            </div>
-          </div>
-        )}
-
         {/* TAUTAN PENCARIAN RESMI (dipakai saat tidak ada harga live) */}
-        {isNoLiveProvider && (data?.booking_links?.length ?? 0) > 0 && (
+        {(data?.booking_links?.length ?? 0) > 0 && (
           <div className="mb-8 bg-white/90 dark:bg-zinc-900/90 border border-zinc-200/70 dark:border-zinc-800 rounded-3xl p-5 sm:p-6 shadow-sm">
             <h2 className="text-sm font-black text-zinc-900 dark:text-white mb-3 flex items-center gap-2">
               <ExternalLink className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-              Tautan pencarian resmi (tanpa klaim harga)
+              Cek tiket di platform
             </h2>
             <div className="flex flex-wrap gap-2">
               {data.booking_links.map((link: any, idx: number) => (
-                <a
+                <BookingLink mode={link.transport_category === 'kereta' ? 'train' : link.transport_category === 'pesawat' ? 'flight' : (query?.transportType as TravelMode) || 'all'}
                   key={`${link.provider}-${idx}`}
                   href={link.booking_url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-2xl text-xs font-bold bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/40 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 transition-all"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-2xl text-xs font-bold bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/40 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 transition-colors"
                 >
                   {link.ota || link.title || link.provider}
                   <ExternalLink className="w-3 h-3" />
-                </a>
+                </BookingLink>
               ))}
             </div>
           </div>
@@ -307,95 +364,20 @@ export default function ResultsPage() {
                   type="button"
                   onClick={handleRefreshData}
                   disabled={refreshing}
-                  className="mt-3 inline-flex items-center gap-2 px-4 py-2 rounded-2xl text-xs font-bold bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white transition-all"
+                  className="mt-3 inline-flex items-center gap-2 px-4 py-2 rounded-2xl text-xs font-bold bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white transition-colors"
                 >
-                  {refreshing ? 'Memuat…' : 'Muat ulang data tempat'}
+                  {refreshing ? (
+                    <TravelLoading
+                      mode="all"
+                      variant="inline"
+                      label="Memuat…"
+                      className="text-white"
+                    />
+                  ) : (
+                    'Muat ulang data tempat'
+                  )}
                 </button>
               </div>
-            </div>
-          </div>
-        )}
-
-        {/* BANNER PERBANDINGAN HARGA TRANSPORTASI (HIGHLIGHT TERMURAH) */}
-        {comparison && (comparison.cheapest_train || comparison.cheapest_flight) && (
-          <div className="bg-gradient-to-r from-emerald-500/10 via-teal-500/10 to-blue-500/10 dark:from-emerald-950/40 dark:to-blue-950/40 border border-emerald-500/30 dark:border-emerald-800 rounded-3xl p-5 sm:p-6 mb-8 shadow-sm">
-            <div className="flex items-center gap-2 mb-4">
-              <div className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center">
-                <Tag className="w-4 h-4" />
-              </div>
-              <h2 className="text-base sm:text-lg font-black text-zinc-900 dark:text-white">
-                {isSimulated
-                  ? 'Hasil Perbandingan Tiket Termurah (Data Simulasi)'
-                  : 'Hasil Perbandingan Tiket Termurah Antar Platform & Moda'}
-              </h2>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {/* Opsi Kereta Api Termurah */}
-              {comparison.cheapest_train && (
-                <div className="bg-white/90 dark:bg-zinc-900/90 rounded-2xl p-4 border border-zinc-200/70 dark:border-zinc-800 shadow-sm">
-                  <div className="flex items-center justify-between text-[11px] font-bold text-emerald-600 dark:text-emerald-400 mb-1">
-                    <span className="flex items-center gap-1">
-                      <Train className="w-3.5 h-3.5" />
-                      <span>KERETA TERJANGKAU</span>
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/60">
-                      {comparison.cheapest_train.source}
-                    </span>
-                  </div>
-                  <p className="font-bold text-zinc-900 dark:text-white text-base">
-                    {comparison.cheapest_train.train_name} ({comparison.cheapest_train.train_class})
-                  </p>
-                  <p className="text-xs text-zinc-500 mb-2">
-                    Berangkat {comparison.cheapest_train.departure_time} • Durasi {comparison.cheapest_train.duration}
-                  </p>
-                  <p className="text-xl font-black text-emerald-600 dark:text-emerald-400">
-                    {formatIDR(comparison.cheapest_train.price)}
-                  </p>
-                </div>
-              )}
-
-              {/* Opsi Pesawat Termurah */}
-              {comparison.cheapest_flight && (
-                <div className="bg-white/90 dark:bg-zinc-900/90 rounded-2xl p-4 border border-zinc-200/70 dark:border-zinc-800 shadow-sm">
-                  <div className="flex items-center justify-between text-[11px] font-bold text-blue-600 dark:text-blue-400 mb-1">
-                    <span className="flex items-center gap-1">
-                      <Plane className="w-3.5 h-3.5" />
-                      <span>PESAWAT TERJANGKAU</span>
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/60">
-                      {comparison.cheapest_flight.source}
-                    </span>
-                  </div>
-                  <p className="font-bold text-zinc-900 dark:text-white text-base">
-                    {comparison.cheapest_flight.airline} ({comparison.cheapest_flight.flight_number})
-                  </p>
-                  <p className="text-xs text-zinc-500 mb-2">
-                    Berangkat {comparison.cheapest_flight.departure_time} • Durasi {comparison.cheapest_flight.duration}
-                  </p>
-                  <p className="text-xl font-black text-blue-600 dark:text-blue-400">
-                    {formatIDR(comparison.cheapest_flight.price)}
-                  </p>
-                </div>
-              )}
-
-              {/* Rekomendasi Hemat */}
-              {comparison.price_difference > 0 && (
-                <div className="bg-white/90 dark:bg-zinc-900/90 rounded-2xl p-4 border border-zinc-200/70 dark:border-zinc-800 shadow-sm flex flex-col justify-center">
-                  <p className="text-xs font-bold text-zinc-500 dark:text-zinc-400">
-                    💡 Analisis Penghematan
-                  </p>
-                  <p className="text-xs font-medium text-zinc-800 dark:text-zinc-200 mt-1">
-                    Memilih <span className="font-bold text-emerald-600 dark:text-emerald-400">Kereta Api</span> menghemat biaya hingga:
-                  </p>
-                  <p className="text-2xl font-black text-emerald-600 dark:text-emerald-400 my-1">
-                    {formatIDR(comparison.price_difference)}
-                  </p>
-                  <p className="text-[11px] text-zinc-500">
-                    Bisa untuk tambahan kuliner & oleh-oleh!
-                  </p>
-                </div>
-              )}
             </div>
           </div>
         )}
@@ -404,17 +386,17 @@ export default function ResultsPage() {
         <div className="flex flex-wrap gap-2 mb-6 border-b border-zinc-200 dark:border-zinc-800 pb-3">
           <button
             onClick={() => setActiveTab('all')}
-            className={`px-4 py-2 text-xs font-bold rounded-2xl transition-all cursor-pointer ${
+            className={`px-4 py-2 text-xs font-bold rounded-2xl transition-colors cursor-pointer ${
               activeTab === 'all'
                 ? 'bg-blue-600 text-white shadow-md'
                 : 'bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-200/60 dark:border-zinc-800'
             }`}
           >
-            🌟 Semua Hasil
+            Semua Hasil
           </button>
           <button
             onClick={() => setActiveTab('transport')}
-            className={`px-4 py-2 text-xs font-bold rounded-2xl transition-all flex items-center gap-1.5 cursor-pointer ${
+            className={`px-4 py-2 text-xs font-bold rounded-2xl transition-colors flex items-center gap-1.5 cursor-pointer ${
               activeTab === 'transport'
                 ? 'bg-blue-600 text-white shadow-md'
                 : 'bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-200/60 dark:border-zinc-800'
@@ -422,11 +404,11 @@ export default function ResultsPage() {
           >
             <Train className="w-3.5 h-3.5" />
             <span>Tiket Transportasi</span>
-            <span className="text-[11px] opacity-75">({trains.length + flights.length})</span>
+            <span className="text-[11px] opacity-75">({trains.length + flights.length + references.length})</span>
           </button>
           <button
             onClick={() => setActiveTab('hotel')}
-            className={`px-4 py-2 text-xs font-bold rounded-2xl transition-all flex items-center gap-1.5 cursor-pointer ${
+            className={`px-4 py-2 text-xs font-bold rounded-2xl transition-colors flex items-center gap-1.5 cursor-pointer ${
               activeTab === 'hotel'
                 ? 'bg-blue-600 text-white shadow-md'
                 : 'bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-200/60 dark:border-zinc-800'
@@ -434,11 +416,11 @@ export default function ResultsPage() {
           >
             <Building2 className="w-3.5 h-3.5" />
             <span>Penginapan & Hotel</span>
-            <span className="text-[11px] opacity-75">({hotels.length})</span>
+            <span className="text-[11px] opacity-75">({hotels.length + lodging.length + hotelReferences.length})</span>
           </button>
           <button
             onClick={() => setActiveTab('attraction')}
-            className={`px-4 py-2 text-xs font-bold rounded-2xl transition-all flex items-center gap-1.5 cursor-pointer ${
+            className={`px-4 py-2 text-xs font-bold rounded-2xl transition-colors flex items-center gap-1.5 cursor-pointer ${
               activeTab === 'attraction'
                 ? 'bg-blue-600 text-white shadow-md'
                 : 'bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-200/60 dark:border-zinc-800'
@@ -450,7 +432,7 @@ export default function ResultsPage() {
           </button>
           <button
             onClick={() => setActiveTab('culinary')}
-            className={`px-4 py-2 text-xs font-bold rounded-2xl transition-all flex items-center gap-1.5 cursor-pointer ${
+            className={`px-4 py-2 text-xs font-bold rounded-2xl transition-colors flex items-center gap-1.5 cursor-pointer ${
               activeTab === 'culinary'
                 ? 'bg-blue-600 text-white shadow-md'
                 : 'bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-200/60 dark:border-zinc-800'
@@ -469,57 +451,148 @@ export default function ResultsPage() {
               <div>
                 <h2 className="text-xl font-bold text-zinc-900 dark:text-white flex items-center gap-2">
                   <Train className="w-5 h-5 text-blue-600" />
-                  <span>Perbandingan Tiket Transportasi ({totalTransportCount} Opsi)</span>
+                  <span>Perbandingan Tiket Transportasi</span>
                 </h2>
                 <p className="text-xs text-zinc-500">
-                  Harga dibandingkan langsung antar penyedia resmi (KAI Access, Tiket.com, Traveloka, AirAsia, dll.)
+                  Harga dikelompokkan per moda dan jenis tarif pada tanggal yang dipilih.
                 </p>
               </div>
 
               {/* Sub Filter Transport */}
-              <div className="flex items-center gap-1 bg-zinc-100 dark:bg-zinc-800 p-1 rounded-2xl text-xs font-semibold">
+              <div className="flex flex-wrap items-center gap-1 bg-zinc-100 dark:bg-zinc-800 p-1 rounded-2xl text-xs font-semibold">
                 <button
                   onClick={() => setTransportFilter('all')}
-                  className={`px-3 py-1.5 rounded-xl transition-all cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-xl transition-colors cursor-pointer ${
                     transportFilter === 'all'
                       ? 'bg-white dark:bg-zinc-900 text-blue-600 dark:text-blue-400 shadow-sm'
                       : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
                   }`}
                 >
-                  Semua ({trains.length + flights.length})
+                  Semua ({trains.length + flights.length + references.length})
                 </button>
                 <button
                   onClick={() => setTransportFilter('train')}
-                  className={`px-3 py-1.5 rounded-xl transition-all cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-xl transition-colors cursor-pointer ${
                     transportFilter === 'train'
                       ? 'bg-white dark:bg-zinc-900 text-blue-600 dark:text-blue-400 shadow-sm'
                       : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
                   }`}
                 >
-                  Kereta ({trains.length})
+                  Kereta ({trains.length + referenceCounts.train})
                 </button>
                 <button
                   onClick={() => setTransportFilter('flight')}
-                  className={`px-3 py-1.5 rounded-xl transition-all cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-xl transition-colors cursor-pointer ${
                     transportFilter === 'flight'
                       ? 'bg-white dark:bg-zinc-900 text-blue-600 dark:text-blue-400 shadow-sm'
                       : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
                   }`}
                 >
-                  Pesawat ({flights.length})
+                  Pesawat ({flights.length + referenceCounts.flight})
+                </button>
+                <button
+                  onClick={() => setTransportFilter('ship')}
+                  className={transportFilter === 'ship'
+                    ? 'rounded-xl bg-white px-3 py-1.5 text-blue-700 shadow-sm dark:bg-zinc-900 dark:text-blue-300'
+                    : 'rounded-xl px-3 py-1.5 text-zinc-600 dark:text-zinc-300'}
+                >
+                  Kapal ({referenceCounts.ship})
                 </button>
               </div>
             </div>
+
+            {ticketModes.map(({ mode, label, offers }) =>
+              compareTickets(offers, mode, departureFrom, departureTo).map((group) => (
+                <section key={mode + group.confidence} className="glass-card-3d mb-6 rounded-2xl p-5">
+                  <h3 className="font-bold">{label} · {group.confidence === 'live' ? 'Harga langsung' : 'Harga indikatif'}</h3>
+                  <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-300">
+                    {group.platforms.length > 1
+                      ? 'Ringkasan harga terendah yang tersedia dari setiap platform.'
+                      : 'Harga dari beberapa platform belum tersedia untuk tanggal ini.'}
+                  </p>
+                  <dl className="mt-4 grid gap-3 sm:grid-cols-3">
+                    {group.tiers.map(({ label: tier, offer }) => offer && (
+                      <div key={tier} className="border-t border-zinc-200 pt-2 dark:border-zinc-700">
+                        <dt className="text-sm">{tier}</dt>
+                        <dd className="font-bold tabular-nums">{formatIDR(Number(offer.price))}</dd>
+                        <dd className="text-sm">{ticketPlatform(offer)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  {group.platforms.length > 1 && (
+                    <details className="mt-4">
+                      <summary className="cursor-pointer text-sm font-semibold">Lihat semua platform</summary>
+                      <ul className="mt-2 divide-y divide-zinc-200 dark:divide-zinc-700">
+                        {group.platforms.map((offer) => (
+                          <li key={ticketPlatform(offer)} className="flex justify-between gap-3 py-2 text-sm">
+                            <span>{ticketPlatform(offer)}</span>
+                            <span className="shrink-0 tabular-nums">{formatIDR(Number(offer.price))}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                  {group.sameTrips.map((trip, index) => (
+                    <details key={index} className="mt-4">
+                      <summary className="cursor-pointer text-sm font-semibold">
+                        {trip[0].train_name || trip[0].flight_number} · {trip[0].departure_date}, {trip[0].departure_time}
+                      </summary>
+                      <ul className="mt-2 divide-y divide-zinc-200 dark:divide-zinc-700">
+                        {trip.map((offer) => (
+                          <li key={ticketPlatform(offer)} className="flex justify-between gap-3 py-2 text-sm">
+                            <span>{ticketPlatform(offer)}</span>
+                            <span className="shrink-0 tabular-nums">{formatIDR(Number(offer.price))}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  ))}
+                </section>
+              )),
+            )}
+
+            {(transportFilter === 'all' || transportFilter === 'train') &&
+              hasPublishedRailClasses(origin, destination) && (
+                <section className="glass-card-3d mb-6 rounded-2xl p-5" aria-label="Kelas kereta di rute ini">
+                  <h3 className="font-bold">Kelas kereta Jakarta–Yogyakarta</h3>
+                  <ul className="mt-3 flex flex-wrap gap-2">
+                    {['Ekonomi', 'Eksekutif', 'Priority', 'Imperial', 'Luxury', 'Sleeper', 'Compartment'].map((fareClass) => (
+                      <li key={fareClass} className="rounded-lg bg-zinc-100 px-3 py-1.5 text-sm dark:bg-zinc-800">{fareClass}</li>
+                    ))}
+                  </ul>
+                  <a href="https://www.tiket.com/id-id/kereta-api/rute/jakarta-ke-yogyakarta" target="_blank" rel="noopener noreferrer" className="mt-3 inline-block text-sm font-semibold text-blue-700 dark:text-blue-300">
+                    Cek jadwal dan kelas di tiket.com
+                  </a>
+                </section>
+              )}
+            <PublishedFares fares={visibleReferences} />
+            {(transportFilter === 'all' || transportFilter === 'ship') && (
+              <PublishedBaseTariffs tariffs={baseTariffs} />
+            )}
+            {visibleReferences.length === 0 && routeSources
+              .filter((route) => transportFilter === 'all' || route.mode === transportFilter)
+              .map((route) => (
+                <div key={`${route.mode}-${route.origin}-${route.destination}`} className="mb-5 flex flex-wrap items-center gap-3 text-sm">
+                  <a href={route.url} target="_blank" rel="noopener noreferrer" className="font-semibold text-blue-700 dark:text-blue-300">
+                    Lihat informasi rute {route.origin} → {route.destination}
+                  </a>
+                  {route.mode === 'ship' && (
+                    <BookingLink mode="ship" href="https://trip.ferizy.com/" target="_blank" rel="noopener noreferrer" className="font-semibold text-blue-700 dark:text-blue-300">
+                      Cek di Ferizy
+                    </BookingLink>
+                  )}
+                </div>
+              ))}
 
             {totalTransportCount > 0 ? (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                 {filteredTrains.map((item: any, idx: number) => (
                   <PriceCard
                     key={`train-${idx}`}
-                    source={item.source || 'KAI Access'}
+                    source={ticketPlatform(item)}
                     itemType="train"
                     price={item.price}
-                    details={item}
+                    details={{ ...item, image_url: distinctTicketPhoto(idx) }}
                     onAddToWatchlist={() => handleAddToWatchlist(item, 'train')}
                   />
                 ))}
@@ -527,20 +600,18 @@ export default function ResultsPage() {
                 {filteredFlights.map((item: any, idx: number) => (
                   <PriceCard
                     key={`flight-${idx}`}
-                    source={item.source || 'Traveloka'}
+                    source={ticketPlatform(item)}
                     itemType="flight"
                     price={item.price}
-                    details={item}
+                    details={{ ...item, image_url: distinctTicketPhoto(filteredTrains.length + idx) }}
                     onAddToWatchlist={() => handleAddToWatchlist(item, 'flight')}
                   />
                 ))}
               </div>
-            ) : (
+            ) : visibleReferences.length === 0 && (
               <div className="glass-card-3d rounded-3xl p-8 text-center border border-zinc-200 dark:border-zinc-800">
                 <p className="text-zinc-500 text-sm">
-                  {isNoLiveProvider
-                    ? 'Tidak ada provider tiket live yang aktif, jadi tidak ada harga yang ditampilkan. Gunakan tautan pencarian resmi di atas untuk memeriksa harga terkini.'
-                    : 'Tidak ada tiket ditemukan untuk filter ini. Coba pilih moda transportasi lain.'}
+                  Belum ada tarif untuk rute dan moda ini. Coba tanggal lain atau cek di platform.
                 </p>
               </div>
             )}
@@ -558,19 +629,66 @@ export default function ResultsPage() {
               <p className="text-xs text-zinc-500">
                 {hotels.length > 0
                   ? 'Harga penginapan dari provider live (indikatif, bukan tarif real-time). Periksa tarif resmi di Traveloka, Tiket.com, Agoda, atau Booking.com sebelum memesan.'
-                  : 'Harga kamar tidak ditampilkan. API harga hotel (Hotellook) ditutup permanen pada 20 Oktober 2025 dan tidak ada penggantinya — Travel OS tidak menampilkan harga kamar karangan. Gunakan tautan resmi di bawah untuk memeriksa tarif.'}
+                  : 'Lokasi penginapan bersumber dari OpenStreetMap. Periksa tarif kamar dan ketersediaan di situs penyedia.'}
               </p>
             </div>
+
+            <PublishedHotels hotels={hotelReferences} />
+
+            {lodging.length > 0 && (
+              <div className="mb-5">
+              {visibleLodging.length > 0 && (
+              <ul className="grid gap-4 md:grid-cols-2 lg:grid-cols-3" id="lodging-results">
+                {(expandedLodging ? visibleLodging : visibleLodging.slice(0, 12)).map((place: { place_key: string; name: string; location?: string; coordinates?: string; description?: string; image_url?: string | null }) => (
+                  <li key={place.place_key} className="glass-card-3d rounded-2xl p-4">
+                    <ResultPhoto kind="hotel" name={place.name} source={placePhoto(place)} className="mb-3" />
+                    <h3 className="font-semibold">{place.name}</h3>
+                    <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-300">{place.location || destination}</p>
+                    {place.description && <p className="mt-1 text-sm">{place.description}</p>}
+                    <a
+                      href={'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(place.coordinates || (place.name + ' ' + destination))}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-blue-700 dark:text-blue-300"
+                    >
+                      <MapPin className="h-4 w-4" /> Buka peta
+                    </a>
+                  </li>
+                ))}
+              </ul>
+              )}
+              {visibleLodging.length === 0 && (
+                <div className="glass-card-3d rounded-3xl p-8 text-center border border-zinc-200 dark:border-zinc-800">
+                  <p className="text-zinc-500 text-sm">
+                    Belum ada foto yang benar-benar cocok untuk penginapan di kota ini.
+                  </p>
+                </div>
+              )}
+              {(lodging.length > 12 || lodgingWithPhoto.length < lodging.length) && (
+                <button
+                  type="button"
+                  aria-expanded={expandedLodging}
+                  aria-controls="lodging-results"
+                  onClick={() => setExpandedLodging((expanded) => !expanded)}
+                  className="mt-3 min-h-10 rounded-lg px-3 text-sm font-semibold text-blue-700 dark:text-blue-300"
+                >
+                  {expandedLodging
+                    ? 'Tampilkan hanya penginapan berfoto'
+                    : 'Lihat semua ' + lodging.length + ' penginapan (termasuk yang belum berfoto)'}
+                </button>
+              )}
+              </div>
+            )}
 
             {hotels.length > 0 ? (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
                 {hotels.map((item: any, idx: number) => (
                   <PriceCard
                     key={`hotel-${idx}`}
-                    source={item.source || 'Tiket.com'}
+                    source={ticketPlatform(item)}
                     itemType="hotel"
                     price={item.price}
-                    details={item}
+                    details={{ ...item, image_url: placePhoto(item) }}
                     onAddToWatchlist={() => handleAddToWatchlist(item, 'hotel')}
                   />
                 ))}
@@ -578,10 +696,10 @@ export default function ResultsPage() {
             ) : (
               <div className="glass-card-3d rounded-3xl p-8 border border-zinc-200 dark:border-zinc-800">
                 <p className="text-zinc-600 dark:text-zinc-300 text-sm font-semibold">
-                  Harga hotel tidak tersedia.
+                  {hotelReferences.length ? 'Cek ketersediaan kamar untuk tanggal Anda' : 'Harga hotel tidak tersedia.'}
                 </p>
                 <p className="text-zinc-500 text-xs mt-1">
-                  {hotelNote ||
+                  {hotelReferences.length ? 'Tautan berikut membantu mencari lebih banyak pilihan di kota ini.' : hotelNote ||
                     'API harga hotel (Hotellook) ditutup permanen pada 20 Oktober 2025 dan Travelpayouts tidak menyediakan API pengganti. Travel OS tidak menampilkan harga kamar karangan.'}
                 </p>
                 {hotelBookingLinks.length > 0 && (
@@ -591,16 +709,16 @@ export default function ResultsPage() {
                     </p>
                     <div className="flex flex-wrap gap-2 justify-center">
                       {hotelBookingLinks.map((link: any, idx: number) => (
-                        <a
+                        <BookingLink mode={'hotel'}
                           key={`hotel-link-${idx}`}
                           href={link.booking_url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-2xl text-xs font-bold bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/40 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 transition-all"
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-2xl text-xs font-bold bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/40 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 transition-colors"
                         >
                           {link.ota || link.title || link.provider}
                           <ExternalLink className="w-3 h-3" />
-                        </a>
+                        </BookingLink>
                       ))}
                     </div>
                   </div>
@@ -624,56 +742,30 @@ export default function ResultsPage() {
             </div>
 
             {culinary.length > 0 ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {culinary.map((item: any, idx: number) => (
+              <>
+              {visibleCulinary.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" id="culinary-results">
+                {visibleCulinary.map((item: any, idx: number) => (
                   <div
                     key={`culinary-${idx}`}
-                    className="glass-card-3d rounded-3xl overflow-hidden border border-zinc-200/80 dark:border-zinc-800 flex flex-col justify-between group hover:shadow-xl transition-all"
+                    className="glass-card-3d rounded-3xl overflow-hidden border border-zinc-200/80 dark:border-zinc-800 flex flex-col justify-between group hover:shadow-xl transition-colors"
                   >
-                    {/* Foto Tempat Makan */}
-                    {item.image_url && (
-                      <div className="relative w-full h-48 overflow-hidden">
-                        {item.image_url ? (
-                          <img
-                            src={item.image_url}
-                            alt={item.name}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-all duration-500"
-                          />
-                        ) : (
-                          <div className="w-full h-full bg-gradient-to-br from-zinc-200 to-zinc-300 dark:from-zinc-800 dark:to-zinc-900 flex items-center justify-center">
-                            <Utensils className="w-8 h-8 text-zinc-400 dark:text-zinc-600" />
-                          </div>
-                        )}
-                        <div className="absolute inset-0 bg-gradient-to-t from-zinc-950/70 via-transparent to-transparent pointer-events-none" />
-                        {item.rating && (
-                          <div className="absolute top-3 right-3 bg-zinc-950/70 backdrop-blur-md px-2.5 py-1 rounded-xl text-xs font-bold text-amber-300 flex items-center gap-1 shadow-md">
-                            <Star className="w-3.5 h-3.5 fill-amber-300 text-amber-300" />
-                            <span>{item.rating}</span>
-                          </div>
-                        )}
-                        <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between text-white">
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-500/90 backdrop-blur-md">
-                            Kuliner Khas
-                          </span>
-                          <span className="text-xs font-bold bg-zinc-950/70 backdrop-blur-md px-2 py-0.5 rounded-md text-emerald-400">
-                            {item.price_range || 'Harga belum tersedia'}
-                          </span>
-                        </div>
-                      </div>
-                    )}
+                    <ResultPhoto kind="culinary" name={item.name} source={placePhoto(item)} className="px-4 pt-4" />
 
                     <div className="p-5 flex-1 flex flex-col justify-between">
                       <div>
                         <h3 className="text-lg font-bold text-zinc-900 dark:text-white mb-1">
                           {item.name}
                         </h3>
+                        {item.rating && <p className="text-sm">Rating {item.rating}</p>}
+                        {item.price_range && <p className="text-sm">{item.price_range}</p>}
                         <p className="text-xs text-zinc-500 dark:text-zinc-400 mb-3 flex items-center gap-1">
                           <MapPin className="w-3.5 h-3.5 text-rose-500 flex-shrink-0" />
                           <span>{item.location || destination}</span>
                         </p>
                         <div className="bg-zinc-50 dark:bg-zinc-800/60 p-3 rounded-2xl mb-3">
                           <p className="text-xs font-bold text-zinc-700 dark:text-zinc-300 mb-1 flex items-center gap-1">
-                            <span>🍛 Menu Andalan:</span>
+                            <span>Menu Andalan:</span>
                           </p>
                           <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
                             {item.specialty}
@@ -687,12 +779,12 @@ export default function ResultsPage() {
                       </div>
 
                       <a
-                        href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                        href={item.maps_url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
                           item.name + ' ' + destination
                         )}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="mt-3 w-full py-2.5 px-3 text-xs font-bold rounded-xl bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 text-center transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                        className="mt-3 w-full py-2.5 px-3 text-xs font-bold rounded-xl bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 text-center transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                       >
                         <span>Lihat Lokasi di Google Maps</span>
                         <ExternalLink className="w-3.5 h-3.5" />
@@ -701,6 +793,28 @@ export default function ResultsPage() {
                   </div>
                 ))}
               </div>
+              )}
+              {visibleCulinary.length === 0 && (
+                <div className="glass-card-3d rounded-3xl p-8 text-center border border-zinc-200 dark:border-zinc-800">
+                  <p className="text-zinc-500 text-sm">
+                    Belum ada foto yang benar-benar cocok untuk tempat makan di kota ini.
+                  </p>
+                </div>
+              )}
+              {(culinaryWithPhoto.length < culinary.length) && (
+                <button
+                  type="button"
+                  aria-expanded={expandedCulinary}
+                  aria-controls="culinary-results"
+                  onClick={() => setExpandedCulinary((expanded) => !expanded)}
+                  className="mt-3 min-h-10 rounded-lg px-3 text-sm font-semibold text-blue-700 dark:text-blue-300"
+                >
+                  {expandedCulinary
+                    ? 'Tampilkan hanya tempat makan berfoto'
+                    : 'Lihat semua ' + culinary.length + ' tempat makan (termasuk yang belum berfoto)'}
+                </button>
+              )}
+              </>
             ) : (
               <div className="glass-card-3d rounded-3xl p-8 text-center border border-zinc-200 dark:border-zinc-800">
                 <p className="text-zinc-500 text-sm">
@@ -725,60 +839,36 @@ export default function ResultsPage() {
             </div>
 
             {attractions.length > 0 ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {attractions.map((v: any, idx: number) => (
+              <>
+              {visibleAttractions.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" id="attraction-results">
+                {visibleAttractions.map((v: any, idx: number) => (
                   <div
                     key={`venue-${idx}`}
-                    className="glass-card-3d rounded-3xl overflow-hidden border border-zinc-200/80 dark:border-zinc-800 flex flex-col justify-between group hover:shadow-xl transition-all"
+                    className="glass-card-3d rounded-3xl overflow-hidden border border-zinc-200/80 dark:border-zinc-800 flex flex-col justify-between group hover:shadow-xl transition-colors"
                   >
-                    {/* Foto Tempat Wisata */}
-                    {v.image_url && (
-                      <div className="relative w-full h-48 overflow-hidden">
-                        <img
-                          src={v.image_url}
-                          alt={v.name}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-all duration-500"
-                        />
-                        <div className="absolute inset-0 bg-gradient-to-t from-zinc-950/70 via-transparent to-transparent pointer-events-none" />
-                        <div className="absolute top-3 left-3">
-                          <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-600/90 text-white backdrop-blur-md shadow-sm">
-                            {v.category || 'Wisata Populer'}
-                          </span>
-                        </div>
-                        {v.rating && (
-                          <div className="absolute top-3 right-3 bg-zinc-950/70 backdrop-blur-md px-2.5 py-1 rounded-xl text-xs font-bold text-amber-300 flex items-center gap-1 shadow-md">
-                            <Star className="w-3.5 h-3.5 fill-amber-300 text-amber-300" />
-                            <span>{v.rating}</span>
-                          </div>
-                        )}
-                        <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between text-white text-xs">
-                          <span className="font-semibold text-emerald-400 bg-zinc-950/70 backdrop-blur-md px-2 py-0.5 rounded-md">
-                            HTM: {v.entrance_fee || 'Belum diketahui'}
-                          </span>
-                          <span className="text-[11px] bg-zinc-950/70 backdrop-blur-md px-2 py-0.5 rounded-md text-zinc-300">
-                            {v.operating_hours || '24 Jam'}
-                          </span>
-                        </div>
-                      </div>
-                    )}
+                    <ResultPhoto kind="attraction" name={v.name} source={placePhoto(v)} className="px-4 pt-4" />
 
                     <div className="p-5 flex-1 flex flex-col justify-between">
                       <div>
                         <h3 className="text-lg font-bold text-zinc-900 dark:text-white mb-1.5 leading-snug">
                           {v.name}
                         </h3>
+                        {v.rating && <p className="text-sm">Rating {v.rating}</p>}
+                        {v.entrance_fee && <p className="text-sm">HTM {v.entrance_fee}</p>}
+                        {v.operating_hours && <p className="text-sm">{v.operating_hours}</p>}
                         <p className="text-xs text-zinc-600 dark:text-zinc-400 mb-4 leading-relaxed line-clamp-3">
                           {v.description}
                         </p>
                       </div>
 
                       <a
-                        href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                        href={v.maps_url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
                           v.name + ' ' + destination
                         )}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="w-full py-2.5 px-3 text-xs font-bold rounded-xl bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 text-center transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                        className="w-full py-2.5 px-3 text-xs font-bold rounded-xl bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 text-center transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                       >
                         <span>Lihat Lokasi di Google Maps</span>
                         <ExternalLink className="w-3.5 h-3.5" />
@@ -787,6 +877,28 @@ export default function ResultsPage() {
                   </div>
                 ))}
               </div>
+              )}
+              {visibleAttractions.length === 0 && (
+                <div className="glass-card-3d rounded-3xl p-8 text-center border border-zinc-200 dark:border-zinc-800">
+                  <p className="text-zinc-500 text-sm">
+                    Belum ada foto yang benar-benar cocok untuk tempat wisata di kota ini.
+                  </p>
+                </div>
+              )}
+              {(attractionsWithPhoto.length < attractions.length) && (
+                <button
+                  type="button"
+                  aria-expanded={expandedAttractions}
+                  aria-controls="attraction-results"
+                  onClick={() => setExpandedAttractions((expanded) => !expanded)}
+                  className="mt-3 min-h-10 rounded-lg px-3 text-sm font-semibold text-blue-700 dark:text-blue-300"
+                >
+                  {expandedAttractions
+                    ? 'Tampilkan hanya tempat wisata berfoto'
+                    : 'Lihat semua ' + attractions.length + ' tempat wisata (termasuk yang belum berfoto)'}
+                </button>
+              )}
+              </>
             ) : (
               <div className="glass-card-3d rounded-3xl p-8 text-center border border-zinc-200 dark:border-zinc-800">
                 <p className="text-zinc-500 text-sm">
@@ -801,9 +913,9 @@ export default function ResultsPage() {
         <div className="flex flex-col sm:flex-row gap-4 justify-center items-center mt-12 pt-8 border-t border-zinc-200 dark:border-zinc-800">
           <button
             onClick={() => router.push('/search')}
-            className="w-full sm:w-auto bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-900 dark:text-white font-bold py-3.5 px-8 rounded-2xl border border-zinc-200 dark:border-zinc-800 transition-all cursor-pointer shadow-sm"
+            className="w-full sm:w-auto bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-900 dark:text-white font-bold py-3.5 px-8 rounded-2xl border border-zinc-200 dark:border-zinc-800 transition-colors cursor-pointer shadow-sm"
           >
-            ← Cari Rute & Destinasi Lain
+            Cari rute lain
           </button>
           <button
             onClick={() =>
@@ -815,10 +927,10 @@ export default function ResultsPage() {
                 }`
               )
             }
-            className="w-full sm:w-auto btn-3d-primary bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold py-3.5 px-8 rounded-2xl shadow-xl shadow-blue-500/25 transition-all flex items-center justify-center gap-2 cursor-pointer"
+            className="bg-blue-700 w-full sm:w-auto btn-3d-primary text-white font-bold py-3.5 px-8 rounded-2xl shadow-xl shadow-blue-500/25 transition-colors flex items-center justify-center gap-2 cursor-pointer"
           >
             <Sparkles className="w-4 h-4 text-amber-300" />
-            <span>Susun Itinerary AI Bergambar</span>
+            <span>Susun itinerary</span>
           </button>
         </div>
       </div>

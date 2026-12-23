@@ -18,6 +18,9 @@ export async function POST(request: NextRequest) {
     method: 'POST',
     body,
     search: request.nextUrl.search,
+    // Backend boleh menunggu pengambilan tempat OSM (maks. 20 detik) +
+    // provider tiket/hotel, jadi jangan potong di 15 detik default.
+    timeoutMs: 60000,
   });
 
   return NextResponse.json(result.body, { status: result.status });

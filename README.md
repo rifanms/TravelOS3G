@@ -17,25 +17,50 @@ Travel OS is a comprehensive travel planning ecosystem that runs entirely on you
 
 ## Project Structure
 
-```bash
+```text
 Travel OS/
-+-- backend/ # Python FastAPI backend
-¦ +-- src/ # Source code
-¦ +-- tests/ # Test files
-¦ +-- data/ # SQLite database storage
-¦ +-- requirements.txt
-¦ +-- README.md
-+-- frontend/ # Next.js frontend
-¦ +-- app/ # Next.js App Router
-¦ +-- src/ # Source code
-¦ +-- package.json
-¦ +-- README.md
-+-- README.md # This file
++-- backend/                  # Python FastAPI backend
+|   +-- src/                  # Source code
+|   |   +-- main.py           # Satu-satunya entrypoint (src.main:app)
+|   |   +-- config.py         # Konfigurasi .env terpusat
+|   |   +-- providers/        # Provider tiket & deep-link
+|   |   +-- places/           # OSM/Overpass + enrichment Google
+|   |   +-- itinerary/        # Parser jam buka + scheduler
+|   |   +-- ai/               # Ollama + RAG
+|   |   +-- database/         # SQLite DAL, schema, encryption
+|   |   +-- scraper/          # Orchestrator (scraping nonaktif)
+|   |   +-- price_monitor/    # Watchlist & alert
+|   |   +-- ocr/ + weather/
+|   +-- tests/                # Test backend (pytest)
+|   +-- data/                 # SQLite: data/travelos.db
+|   +-- .env.example          # Contoh konfigurasi (salin ke .env)
+|   +-- requirements.txt
+|   +-- README.md
++-- frontend/                 # Next.js frontend (App Router)
+|   +-- app/                  # Halaman & route handler proxy
+|   |   +-- components/       # Nav, SearchForm, DatePicker, PriceCard, dll.
+|   |   +-- lib/              # Proxy backend, validator, provider health
+|   |   +-- api/              # Proxy ke backend (tickets, itinerary, ...)
+|   +-- tests/                # Test frontend (node --test)
+|   +-- package.json
+|   +-- README.md
++-- AUDIT_TRAVEL_OS.md        # Riwayat audit & fase perbaikan
++-- docker-compose.yml
++-- README.md                 # This file
 +-- .gitignore
-```bash
+```
+
+> Catatan: hanya ada **satu** entrypoint backend, yaitu `src.main:app`.
+> Jangan menambahkan `backend/main.py` lagi â€” file lama tersebut sudah dihapus
+> karena berisi logika data simulasi yang tidak dipakai.
+
+## Online (tanpa Docker)
+
+Panduan deploy ke layanan cloud (Render + Vercel) ada di `DEPLOY_ONLINE.md`.
+Ringkasnya: backend FastAPI di Render (`BACKEND_URL` publik), frontend Next.js
+di Vercel dengan env `BACKEND_URL` menunjuk backend tersebut.
 
 ## Quick Start
-
 ### Backend Setup
 
 1. Navigate to the backend directory:
@@ -43,9 +68,12 @@ Travel OS/
  cd backend
  ```bash
 
-2. Create and activate a virtual environment:
- - Windows: `venv\\Scripts\\activate`
- - Linux/Mac: `source venv/bin/activate`
+2. Create and activate a virtual environment (folder `.venv`):
+ ```bash
+ python -m venv .venv
+ ```
+ - Windows: `.venv\Scripts\activate`
+ - Linux/Mac: `source .venv/bin/activate`
 
 3. Install dependencies:
  ```bash
@@ -77,13 +105,33 @@ Travel OS/
 
 4. Open http://localhost:3000
 
-## Key Features (Planned)
+## Verifikasi (status terakhir)
+
+```bash
+# Backend (Windows)
+cd backend
+.venv\Scripts\python -m pytest -q
+
+# Frontend
+cd frontend
+npx tsc --noEmit
+npm test
+```
+
+Hasil terakhir: backend **221 passed**, TypeScript frontend **tanpa error**,
+dan test frontend **65/65 lulus**.
+
+## Key Features
 
 - **Privacy-First**: All data processing happens locally
 - **Zero Paid Dependencies**: Uses only free, open-source software
 - **AI-Powered**: Local LLM integration via Ollama
 - **Web Scraping**: Automated flight, hotel, and activity discovery
 - **Document Processing**: OCR for booking confirmations and documents
+- **Resilient Providers**: Proportional timeouts, transient-only retry, and a
+  per-provider circuit breaker so one failing source never stalls a search
+- **Data Source Health Panel**: `/status` shows provider configuration,
+  breaker state, latency, and the last real error (never faked "healthy")
 
 ## Technology Stack
 

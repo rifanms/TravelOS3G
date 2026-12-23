@@ -188,6 +188,38 @@ class TestTicketsSearchSuccessPath:
         assert body["trains"] == []
         assert body["flights"] == []
         assert body["booking_links"]
+        # Tempat dari cache tetap disertakan walau tidak ada tiket live.
+        assert "attractions" in body and "culinary" in body
+
+    def test_places_are_included_when_no_live_ticket_provider(
+        self, client, no_ticket_provider, main_module, monkeypatch
+    ):
+        """Wisata/kuliner nyata dari cache tidak hilang hanya karena tiket kosong."""
+        places = [{"name": "Museum Konferensi Asia Afrika", "category": "attraction"}]
+        food = [{"name": "Warung Nasi Ibu Imas", "category": "culinary"}]
+        monkeypatch.setattr(
+            main_module,
+            "cache_fetcher",
+            _StubCacheFetcher(_StubPlacesResult(attractions=places, culinary=food)),
+        )
+
+        response = client.get(
+            "/api/tickets/search",
+            params={"origin": "Jakarta", "destination": "Bandung", "transport_type": "all"},
+        )
+
+        assert response.status_code == 200
+        body = response.json()
+        # Provenance tiket tetap jujur: tidak live.
+        assert body["live"] is False
+        assert body["data_source"] == "no_live_provider"
+        # Tempat OSM tetap disajikan.
+        assert body["attractions"] == places
+        assert body["culinary"] == food
+        assert body["places"]["data_source"] == "osm_overpass"
+        assert body["places"]["source_verified"] is True
+        assert body["places"]["attraction_count"] == 1
+        assert body["places"]["culinary_count"] == 1
 
     def test_verified_external_source_is_labelled_live(
         self, client, fake_scrape_ok, monkeypatch, main_module
@@ -303,20 +335,22 @@ class TestTicketsSearchScrapeFailure:
 
 
 class _StubPlacesResult:
-    def __init__(self, attractions=None, culinary=None, loading=False, note="stub"):
+    def __init__(self, attractions=None, culinary=None, loading=False, note="stub", lodging=None):
         self.attractions = attractions or []
         self.culinary = culinary or []
+        self.lodging = lodging or []
         self.loading = loading
         self.is_stale = False
         self.note = note
-        self.source_verified = bool(self.attractions or self.culinary)
+        self.source_verified = bool(self.attractions or self.culinary or self.lodging)
 
 
 class _StubCacheFetcher:
     def __init__(self, result):
         self._result = result
 
-    async def ensure_destination(self, destination, categories=None):
+    async def ensure_destination(self, destination, categories=None, wait_seconds=0.0):
+        self.categories = categories
         return self._result
 
     def get_detailed_recommendations(self, destination):
@@ -327,6 +361,9 @@ class _StubCacheFetcher:
 
     def get_cached_venues(self, destination):
         return self._result.attractions + self._result.culinary
+
+    def snapshot(self, destination):
+        return self._result
 
 
 class TestSearchProvenanceSeparation:
@@ -385,6 +422,30 @@ class TestSearchProvenanceSeparation:
         assert body["places"]["is_simulated"] is False
         assert body["places"]["attraction_count"] == 1
         assert body["attractions"][0]["name"] == "Candi Prambanan"
+
+    def test_osm_lodging_is_separate_from_hotel_rates(
+        self, client, main_module, monkeypatch, fake_scrape_ok
+    ):
+        self._patch_scrapers(main_module, monkeypatch, fake_scrape_ok)
+        lodging = [{"name": "Penginapan uji", "coordinates": "-6.2,106.8"}]
+        fetcher = _StubCacheFetcher(_StubPlacesResult(lodging=lodging))
+        monkeypatch.setattr(main_module, "cache_fetcher", fetcher)
+
+        response = client.post("/api/search", json={
+            "origin": "Bandung",
+            "destination": "Jakarta",
+            "dateFrom": "2026-11-01",
+            "dateTo": "2026-11-03",
+        })
+
+        assert response.status_code == 200
+        body = response.json()
+        assert "lodging" in fetcher.categories
+        assert body["lodging"] == lodging
+        assert body["hotels"] == []
+        assert body["hotel_price_available"] is False
+        assert body["places"]["source_verified"] is True
+        assert body["source_verified"] is False
 
     def test_places_loading_is_surfaced_honestly(
         self, client, main_module, monkeypatch, fake_scrape_ok

@@ -1,8 +1,15 @@
 'use client';
 
+import ResultPhoto from '../components/ResultPhoto';
+import TripFares from '../components/TripFares';
+import { guidePlaceFor } from '../data/guide-places';
+import { placePhotoSelector } from '../lib/result-photos';
+import BookingLink from '../components/BookingLink';
+
 import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import DatePicker from '../components/DatePicker';
+import { tripDateDefaults } from '../lib/dates';
 import {
   MapPin,
   Calendar,
@@ -24,29 +31,39 @@ import {
   Tag,
   Info,
 } from 'lucide-react';
+import TravelLoading from '../components/TravelLoading';
 
 function ItineraryForm() {
   const searchParams = useSearchParams();
 
-  // Tanggal default: Besok & +3 hari
-  const today = new Date();
-  const tomorrow = new Date(today);
-  tomorrow.setDate(today.getDate() + 1);
-  const next3Days = new Date(today);
-  next3Days.setDate(today.getDate() + 4);
-
-  const defaultDateFrom = tomorrow.toISOString().split('T')[0];
-  const defaultDateTo = next3Days.toISOString().split('T')[0];
-
   const [formData, setFormData] = useState({
     destination: searchParams.get('destination') || 'Yogyakarta',
-    dateFrom: searchParams.get('dateFrom') || defaultDateFrom,
-    dateTo: searchParams.get('dateTo') || defaultDateTo,
+    dateFrom: searchParams.get('dateFrom') || '',
+    dateTo: searchParams.get('dateTo') || '',
     budget: '',
     preferences: '',
   });
 
+  // Tanggal default dihitung di browser saat halaman dibuka. Halaman ini
+  // di-prerender saat build, jadi menghitung `new Date()` langsung di badan
+  // komponen akan menampilkan tanggal yang basi.
+  useEffect(() => {
+    setFormData((prev) => {
+      if (prev.dateFrom && prev.dateTo) return prev;
+      const defaults = tripDateDefaults();
+      return {
+        ...prev,
+        dateFrom: prev.dateFrom || defaults.dateFrom,
+        dateTo: prev.dateTo || defaults.dateTo,
+      };
+    });
+  }, []);
+
   const [itinerary, setItinerary] = useState<any>(null);
+  const placePhoto = placePhotoSelector([
+    ...(itinerary?.attractions || []), ...(itinerary?.culinary || []), ...(itinerary?.hotels || []),
+    ...(itinerary?.days || []).flatMap((day: { activities?: { title?: string; image_url?: string | null; coordinates?: string }[] }) => day.activities || []),
+  ]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -181,14 +198,10 @@ function ItineraryForm() {
 
   return (
     <div className="relative bg-zinc-50 dark:bg-zinc-950 min-h-screen py-6 md:py-10 overflow-hidden">
-      {/* 3D Ambient Lighting Glow */}
-      <div className="absolute top-12 left-1/4 w-96 h-96 bg-blue-400/10 dark:bg-blue-600/10 rounded-full blur-3xl pointer-events-none animate-pulse-glow" />
-      <div className="absolute top-48 right-1/4 w-96 h-96 bg-indigo-400/10 dark:bg-indigo-600/10 rounded-full blur-3xl pointer-events-none animate-pulse-glow" />
-
       <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* HEADER SECTION WITH 3D BOT ACCENT */}
         <div className="text-center mb-6 sm:mb-8">
-          <div className="inline-flex items-center gap-2.5 px-3.5 py-1 rounded-full bg-white/80 dark:bg-zinc-900/80 backdrop-blur-md border border-zinc-200/80 dark:border-zinc-700/80 shadow-md shadow-blue-500/10 text-xs font-semibold mb-3">
+          <div className="inline-flex items-center gap-2.5 px-3.5 py-1 rounded-full bg-white/80 dark:bg-zinc-900/80 border border-zinc-200/80 dark:border-zinc-700/80 shadow-md shadow-blue-500/10 text-xs font-semibold mb-3">
             <div className="relative w-5 h-5 rounded-full overflow-hidden shadow-inner flex-shrink-0">
               <img
                 src="/images/bot-3d.jpg"
@@ -196,10 +209,10 @@ function ItineraryForm() {
                 className="w-full h-full object-cover"
               />
             </div>
-            <span className="bg-gradient-to-r from-blue-600 to-indigo-600 bg-clip-text text-transparent font-bold">
+            <span className="text-blue-700 dark:text-blue-300 font-bold">
               Travel OS 3D Visual Planner
             </span>
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+            <span className="w-2 h-2 rounded-full bg-emerald-500" />
           </div>
 
           <h1 className="text-2xl sm:text-4xl font-black text-zinc-900 dark:text-white tracking-tight leading-tight">
@@ -215,11 +228,11 @@ function ItineraryForm() {
           <div className="lg:col-span-4">
             <form
               onSubmit={handleGenerate}
-              className="glass-card-3d rounded-3xl p-6 space-y-5 transform-style-3d transition-all"
+              className="glass-card-3d rounded-3xl p-6 space-y-5 transform-style-3d transition-colors"
             >
               <div className="flex items-center justify-between pb-3 border-b border-zinc-100 dark:border-zinc-800">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-500/25">
+                  <div className="bg-blue-700 w-9 h-9 rounded-xl text-white flex items-center justify-center shadow-lg shadow-blue-500/25">
                     <Compass className="w-5 h-5" />
                   </div>
                   <div>
@@ -235,7 +248,7 @@ function ItineraryForm() {
               <div>
                 <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1 flex items-center justify-between">
                   <span>Kota / Destinasi Tujuan</span>
-                  <span className="text-[10px] text-zinc-400 font-normal">Indonesia</span>
+                  <span className="text-xs text-zinc-600 dark:text-zinc-300 font-normal">Indonesia</span>
                 </label>
                 <div className="relative">
                   <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-zinc-400">
@@ -247,7 +260,7 @@ function ItineraryForm() {
                     onChange={(e) =>
                       setFormData({ ...formData, destination: e.target.value })
                     }
-                    className="w-full pl-10 pr-3.5 py-2.5 border border-zinc-300 dark:border-zinc-700 rounded-xl bg-white dark:bg-zinc-800/90 text-zinc-900 dark:text-white text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none transition-all shadow-sm"
+                    className="w-full pl-10 pr-3.5 py-2.5 border border-[var(--travel-field-edge)] rounded-xl bg-white dark:bg-zinc-800/90 text-zinc-900 dark:text-white text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none transition-colors shadow-sm"
                     placeholder="Contoh: Yogyakarta, Bali, Bandung"
                     required
                   />
@@ -260,7 +273,7 @@ function ItineraryForm() {
                       key={city}
                       type="button"
                       onClick={() => setSampleDestination(city)}
-                      className={`text-[11px] px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                      className={`min-h-8 text-xs px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
                         formData.destination.toLowerCase() === city.toLowerCase()
                           ? 'bg-blue-600 text-white shadow-sm font-semibold'
                           : 'bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300'
@@ -292,7 +305,7 @@ function ItineraryForm() {
               <div>
                 <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1 flex items-center justify-between">
                   <span>Budget Harian (Opsional)</span>
-                  <span className="text-[10px] text-zinc-400 font-normal">Per orang</span>
+                  <span className="text-xs text-zinc-600 dark:text-zinc-300 font-normal">Per orang</span>
                 </label>
                 <div className="relative">
                   <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-zinc-400">
@@ -304,7 +317,7 @@ function ItineraryForm() {
                     onChange={(e) =>
                       setFormData({ ...formData, budget: e.target.value })
                     }
-                    className="w-full pl-10 pr-3.5 py-2.5 border border-zinc-300 dark:border-zinc-700 rounded-xl bg-white dark:bg-zinc-800/90 text-zinc-900 dark:text-white text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none transition-all shadow-sm"
+                    className="w-full pl-10 pr-3.5 py-2.5 border border-[var(--travel-field-edge)] rounded-xl bg-white dark:bg-zinc-800/90 text-zinc-900 dark:text-white text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none transition-colors shadow-sm"
                     placeholder="Contoh: 500.000 atau 1.000.000"
                   />
                 </div>
@@ -314,7 +327,7 @@ function ItineraryForm() {
                       key={b}
                       type="button"
                       onClick={() => setFormData({ ...formData, budget: b })}
-                      className="text-[10px] px-2 py-0.5 rounded-md bg-zinc-100 hover:bg-emerald-50 dark:bg-zinc-800 dark:hover:bg-emerald-950/30 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700 cursor-pointer"
+                      className="min-h-8 text-xs px-2 py-1 rounded-md bg-zinc-100 hover:bg-emerald-50 dark:bg-zinc-800 dark:hover:bg-emerald-950/30 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700 cursor-pointer"
                     >
                       Rp {b}
                     </button>
@@ -333,7 +346,7 @@ function ItineraryForm() {
                     setFormData({ ...formData, preferences: e.target.value })
                   }
                   rows={2}
-                  className="w-full px-3.5 py-2 border border-zinc-300 dark:border-zinc-700 rounded-xl bg-white dark:bg-zinc-800/90 text-zinc-900 dark:text-white text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none transition-all shadow-sm"
+                  className="w-full px-3.5 py-2 border border-[var(--travel-field-edge)] rounded-xl bg-white dark:bg-zinc-800/90 text-zinc-900 dark:text-white text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none transition-colors shadow-sm"
                   placeholder="Contoh: Wisata alam terbuka, kuliner khas, ramah anak..."
                 />
                 <div className="flex flex-wrap gap-1.5 mt-2">
@@ -342,7 +355,7 @@ function ItineraryForm() {
                       key={pref}
                       type="button"
                       onClick={() => addPreference(pref)}
-                      className={`text-[10px] px-2 py-0.5 rounded-md transition-all cursor-pointer ${
+                      className={`min-h-8 text-xs px-2 py-1 rounded-md transition-colors cursor-pointer ${
                         formData.preferences.includes(pref)
                           ? 'bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300 font-semibold border border-blue-300 dark:border-blue-700'
                           : 'bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-600 dark:text-zinc-400 border border-zinc-200 dark:border-zinc-700'
@@ -358,13 +371,15 @@ function ItineraryForm() {
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full btn-3d-primary bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 disabled:opacity-50 text-white font-bold py-3.5 px-5 rounded-2xl transition-all flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-blue-500/25"
+                className="bg-blue-700 w-full btn-3d-primary disabled:opacity-50 text-white font-bold py-3.5 px-5 rounded-2xl transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-blue-500/25"
               >
                 {loading ? (
-                  <>
-                    <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    <span>Menyusun jadwal dari data OpenStreetMap...</span>
-                  </>
+                  <TravelLoading
+                    mode="all"
+                    variant="inline"
+                    label="Menyusun jadwal dari data OpenStreetMap..."
+                    className="text-white"
+                  />
                 ) : (
                   <>
                     <Sparkles className="w-5 h-5 text-amber-300" />
@@ -390,7 +405,7 @@ function ItineraryForm() {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-zinc-200/80 dark:border-zinc-800">
                   <div>
                     <div className="flex items-center gap-2 mb-1.5">
-                      <span className="text-xs font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/40 px-3 py-1 rounded-full">
+                      <span className="text-xs font-bold  text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/40 px-3 py-1 rounded-full">
                         Rencana Perjalanan Bergambar
                       </span>
                       {itinerary.model && (
@@ -414,7 +429,7 @@ function ItineraryForm() {
                       <button
                         type="button"
                         onClick={() => setViewMode('visual')}
-                        className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
+                        className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer ${
                           viewMode === 'visual'
                             ? 'bg-white dark:bg-zinc-900 text-blue-600 dark:text-blue-400 shadow-sm font-bold'
                             : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900'
@@ -426,7 +441,7 @@ function ItineraryForm() {
                       <button
                         type="button"
                         onClick={() => setViewMode('text')}
-                        className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
+                        className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer ${
                           viewMode === 'text'
                             ? 'bg-white dark:bg-zinc-900 text-blue-600 dark:text-blue-400 shadow-sm font-bold'
                             : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900'
@@ -440,7 +455,7 @@ function ItineraryForm() {
                     <button
                       type="button"
                       onClick={handleCopy}
-                      className="px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 text-xs font-semibold shadow-sm flex items-center gap-1.5 transition-all cursor-pointer"
+                      className="px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 text-xs font-semibold shadow-sm flex items-center gap-1.5 transition-colors cursor-pointer"
                       title="Salin teks itinerary ke clipboard"
                     >
                       {copied ? (
@@ -461,32 +476,32 @@ function ItineraryForm() {
                 {/* Banner provenance jujur: sumber narasi & sumber data tempat */}
                 <div className="flex flex-wrap items-center gap-2">
                   {itinerary.itinerarySource === 'ollama' && (
-                    <span className="text-[11px] px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 font-semibold border border-blue-200 dark:border-blue-900">
+                    <span className="min-h-8 text-xs px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 font-semibold border border-blue-200 dark:border-blue-900">
                       Narasi: Ollama (RAG ketat)
                       {itinerary.aiModel ? ` · ${itinerary.aiModel}` : ''}
                     </span>
                   )}
                   {itinerary.itinerarySource === 'template' && (
-                    <span className="text-[11px] px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 font-semibold border border-amber-200 dark:border-amber-900">
+                    <span className="min-h-8 text-xs px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 font-semibold border border-amber-200 dark:border-amber-900">
                       Narasi: template non-AI (data OpenStreetMap)
                     </span>
                   )}
                   {itinerary.itinerarySource === 'none' && (
-                    <span className="text-[11px] px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 font-semibold border border-rose-200 dark:border-rose-900">
+                    <span className="min-h-8 text-xs px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 font-semibold border border-rose-200 dark:border-rose-900">
                       Tidak ada data tempat nyata
                     </span>
                   )}
-                  <span className="text-[11px] px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 font-medium border border-zinc-200 dark:border-zinc-700">
+                  <span className="min-h-8 text-xs px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 font-medium border border-zinc-200 dark:border-zinc-700">
                     Data tempat: OpenStreetMap ·{' '}
                     {itinerary.sourceVerified ? 'terverifikasi' : 'belum terverifikasi'}
                   </span>
                   {itinerary.placesLoading && (
-                    <span className="text-[11px] px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-medium border border-indigo-200 dark:border-indigo-900">
-                      Data OSM sedang diambil — muat ulang sebentar lagi
+                    <span className="min-h-8 text-xs px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-medium border border-indigo-200 dark:border-indigo-900">
+                      Data OSM sedang diambil. Muat ulang sebentar lagi
                     </span>
                   )}
                   {itinerary.scheduling?.hours_aware && (
-                    <span className="text-[11px] px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-medium border border-emerald-200 dark:border-emerald-900">
+                    <span className="min-h-8 text-xs px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-medium border border-emerald-200 dark:border-emerald-900">
                       Jadwal menghormati jam buka OpenStreetMap
                     </span>
                   )}
@@ -513,37 +528,25 @@ function ItineraryForm() {
                   <div className="space-y-8 animate-fade-in">
                     {/* A. REKOMENDASI PENGINAPAN UTAMA (DENGAN FOTO) */}
                     {itinerary.hotels && itinerary.hotels.length > 0 && (
-                      <div className="bg-gradient-to-r from-blue-50/80 via-indigo-50/50 to-white dark:from-zinc-900/90 dark:via-zinc-900/60 dark:to-zinc-900 border border-blue-100 dark:border-zinc-800 rounded-3xl p-5 shadow-sm">
-                        <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-blue-700 dark:text-blue-300 mb-3">
+                      <div className="bg-blue-700 border border-blue-100 dark:border-zinc-800 rounded-3xl p-5 shadow-sm">
+                        <div className="flex items-center gap-2 text-xs font-bold  text-blue-700 dark:text-blue-300 mb-3">
                           <Building2 className="w-4 h-4" />
                           <span>Rekomendasi Tempat Menginap Pilihan</span>
                         </div>
 
                         <div className="flex flex-col md:flex-row gap-5 items-center">
-                          <div className="relative w-full md:w-56 h-40 rounded-2xl overflow-hidden shadow-md flex-shrink-0 group">
-                            {itinerary.hotels[0].image_url ? (
-                              <img
-                                src={itinerary.hotels[0].image_url}
-                                alt={itinerary.hotels[0].name}
-                                className="w-full h-full object-cover group-hover:scale-105 transition-all duration-500"
-                              />
-                            ) : (
-                              <div className="w-full h-full flex items-center justify-center bg-zinc-100 dark:bg-zinc-800">
-                                <Building2 className="w-7 h-7 text-zinc-400" />
-                              </div>
-                            )}
-                            {itinerary.hotels[0].rating != null && (
-                              <div className="absolute top-2 left-2 bg-zinc-950/70 backdrop-blur-md px-2 py-0.5 rounded-lg text-[11px] font-bold text-amber-300 flex items-center gap-1">
-                                <Star className="w-3 h-3 fill-amber-300" />
-                                <span>{itinerary.hotels[0].rating}</span>
-                              </div>
-                            )}
-                          </div>
+                          <ResultPhoto
+                            kind="hotel"
+                            name={itinerary.hotels[0].name}
+                            source={placePhoto(itinerary.hotels[0])}
+                            className="w-full shrink-0 md:w-56"
+                          />
 
                           <div className="flex-1 w-full">
                             <h4 className="text-lg font-bold text-zinc-900 dark:text-white leading-snug">
                               {itinerary.hotels[0].name}
                             </h4>
+                            {itinerary.hotels[0].rating != null && <p className="text-sm">Rating {itinerary.hotels[0].rating}</p>}
                             <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 flex items-center gap-1">
                               <MapPin className="w-3.5 h-3.5 text-rose-500 flex-shrink-0" />
                               <span>{itinerary.hotels[0].location || 'Lokasi tidak disebutkan provider'}</span>
@@ -580,16 +583,16 @@ function ItineraryForm() {
                                     'Harga indikatif dari provider; bukan ketersediaan live.'}
                                 </span>
                               </div>
-                              <a
+                              <BookingLink mode={'hotel'}
                                 href={itinerary.hotels[0].booking_url || '#'}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 title="Travel OS tidak memesan kamar; buka situs resmi untuk tarif sebenarnya"
-                                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm transition-all flex items-center gap-1.5"
+                                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm transition-colors flex items-center gap-1.5"
                               >
                                 <span>Lihat di Provider</span>
                                 <ExternalLink className="w-3.5 h-3.5" />
-                              </a>
+                              </BookingLink>
                             </div>
                           </div>
                         </div>
@@ -612,7 +615,7 @@ function ItineraryForm() {
                         itinerary.days.map((day: any, dIdx: number) => (
                           <div
                             key={dIdx}
-                            className="rounded-3xl border border-zinc-200/80 dark:border-zinc-800 bg-white/50 dark:bg-zinc-900/50 backdrop-blur-sm p-5 sm:p-6 space-y-4"
+                            className="rounded-3xl border border-zinc-200/80 dark:border-zinc-800 bg-white/50 dark:bg-zinc-900/50 p-5 sm:p-6 space-y-4"
                           >
                             {/* Judul Hari */}
                             <div className="flex items-center justify-between pb-3 border-b border-zinc-200/60 dark:border-zinc-800">
@@ -641,57 +644,18 @@ function ItineraryForm() {
                                   return (
                                     <div
                                       key={aIdx}
-                                      className="rounded-2xl border border-zinc-200/70 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden shadow-sm hover:shadow-md transition-all flex flex-col justify-between group"
+                                      className="rounded-2xl border border-zinc-200/70 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden shadow-sm hover:shadow-md transition-colors flex flex-col justify-between group"
                                     >
-                                      {/* Foto Tempat (hanya bila sumber nyata menyediakannya) */}
-                                      <div className="relative w-full h-44 overflow-hidden bg-zinc-100 dark:bg-zinc-800">
-                                        {act.image_url ? (
-                                          <img
-                                            src={act.image_url}
-                                            alt={act.title}
-                                            className="w-full h-full object-cover group-hover:scale-105 transition-all duration-500"
-                                          />
-                                        ) : (
-                                          <div className="w-full h-full flex flex-col items-center justify-center gap-1 text-zinc-400">
-                                            {isFood ? (
-                                              <Utensils className="w-6 h-6" />
-                                            ) : (
-                                              <Camera className="w-6 h-6" />
-                                            )}
-                                            <span className="text-[10px]">Foto belum tersedia</span>
-                                          </div>
-                                        )}
-                                        <div className="absolute inset-0 bg-gradient-to-t from-zinc-950/70 via-transparent to-zinc-950/30 pointer-events-none" />
-
-                                        {/* Kategori Badge */}
-                                        <div className="absolute top-3 left-3">
-                                          <span
-                                            className={`text-[10px] font-bold px-2.5 py-1 rounded-full backdrop-blur-md shadow-sm flex items-center gap-1 ${
-                                              isFood
-                                                ? 'bg-amber-500/90 text-white'
-                                                : isHotel
-                                                ? 'bg-blue-600/90 text-white'
-                                                : 'bg-emerald-600/90 text-white'
-                                            }`}
-                                          >
-                                            {isFood ? <Utensils className="w-3 h-3" /> : isHotel ? <Building2 className="w-3 h-3" /> : <Camera className="w-3 h-3" />}
-                                            <span>{act.category || 'Destinasi'}</span>
-                                          </span>
-                                        </div>
-
-                                        {/* Waktu Pelaksanaan */}
-                                        <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between text-white text-xs">
-                                          <span className="font-bold flex items-center gap-1 bg-zinc-950/60 backdrop-blur-md px-2 py-0.5 rounded-md">
-                                            <Clock className="w-3 h-3 text-amber-300" />
-                                            <span>{act.time}</span>
-                                          </span>
-                                          {act.rating && (
-                                            <span className="text-[11px] font-semibold text-amber-300 bg-zinc-950/60 backdrop-blur-md px-2 py-0.5 rounded-md flex items-center gap-1">
-                                              <Star className="w-3 h-3 fill-amber-300" />
-                                              <span>{act.rating}</span>
-                                            </span>
-                                          )}
-                                        </div>
+                                      <ResultPhoto
+                                        kind={isFood ? 'culinary' : isHotel ? 'hotel' : 'attraction'}
+                                        name={act.title}
+                                        source={placePhoto(act)}
+                                        className="px-4 pt-4"
+                                      />
+                                      <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3 text-xs text-zinc-600 dark:text-zinc-300">
+                                        <span>{act.category || 'Destinasi'}</span>
+                                        {act.time && <span className="inline-flex items-center gap-1"><Clock className="h-3 w-3" />{act.time}</span>}
+                                        {act.rating && <span className="inline-flex items-center gap-1"><Star className="h-3 w-3" />{act.rating}</span>}
                                       </div>
 
                                       {/* Deskripsi & Detail */}
@@ -725,12 +689,20 @@ function ItineraryForm() {
                                         </div>
 
                                         <a
-                                          href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-                                            act.title + ' ' + itinerary.destination
-                                          )}`}
+                                          href={
+                                            guidePlaceFor(itinerary.destination, act.title)?.mapsUrl ||
+                                            `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                                              act.title + ' ' + itinerary.destination
+                                            )}`
+                                          }
                                           target="_blank"
                                           rel="noopener noreferrer"
-                                          className="mt-3 w-full py-1.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 text-[11px] font-semibold text-center transition-all flex items-center justify-center gap-1"
+                                          title={
+                                            guidePlaceFor(itinerary.destination, act.title)
+                                              ? 'Lokasi persis dari Panduan 71 rute 45 tujuan'
+                                              : 'Pencarian Google Maps berdasarkan nama tempat'
+                                          }
+                                          className="mt-3 w-full py-1.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 text-[11px] font-semibold text-center transition-colors flex items-center justify-center gap-1"
                                         >
                                           <span>Buka di Google Maps</span>
                                           <ExternalLink className="w-3 h-3" />
@@ -743,13 +715,16 @@ function ItineraryForm() {
                           </div>
                         ))
                       ) : (
-                        <div className="rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-700 p-6 text-center text-sm text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                        <div className="rounded-2xl border border-dashed border-[var(--travel-field-edge)] p-6 text-center text-sm text-zinc-500 dark:text-zinc-400 leading-relaxed">
                           {itinerary.placesLoading
                             ? 'Data tempat sedang diambil dari OpenStreetMap. Klik "Buat Itinerary Bergambar" lagi sebentar lagi.'
                             : 'Tidak ada tempat wisata/kuliner nyata (OpenStreetMap) untuk destinasi ini, sehingga itinerary tidak dapat disusun. Travel OS tidak mengarang tempat.'}
                         </div>
                       )}
                     </div>
+
+                    {/* C1. HARGA TIKET KE DESTINASI DARI DATA TARIF PUBLIK */}
+                    <TripFares destination={itinerary.destination} />
 
                     {/* C. GALERI TEMPAT YANG DIREKOMENDASIKAN */}
                     <div className="pt-4 border-t border-zinc-200/80 dark:border-zinc-800 space-y-4">
@@ -758,78 +733,53 @@ function ItineraryForm() {
                           <Camera className="w-5 h-5 text-blue-600" />
                           <span>Galeri Tempat Wisata & Kuliner di {itinerary.destination}</span>
                         </h4>
-                        <span className="text-xs text-zinc-400">Foto bila tersedia dari sumber</span>
                       </div>
 
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                        {itinerary.attractions?.map((spot: any, sIdx: number) => (
-                          <div
-                            key={`spot-${sIdx}`}
-                            className="relative h-36 rounded-2xl overflow-hidden shadow-sm border border-zinc-200/60 dark:border-zinc-800 group bg-zinc-100 dark:bg-zinc-800"
+                      <div className="grid grid-cols-1 gap-3 min-[460px]:grid-cols-2 sm:grid-cols-3" aria-label="Galeri destinasi">
+                        {[
+                          { kind: 'attraction' as const, places: itinerary.attractions || [] },
+                          { kind: 'culinary' as const, places: itinerary.culinary || [] },
+                        ].flatMap(({ kind, places }) => places.map((place: any, index: number) => (
+                          <article
+                            key={kind + (place.place_key || index)}
+                            className="min-w-0 rounded-2xl border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900"
                           >
-                            {spot.image_url ? (
-                              <img
-                                src={spot.image_url}
-                                alt={spot.name}
-                                className="w-full h-full object-cover group-hover:scale-110 transition-all duration-500"
-                              />
-                            ) : (
-                              <div className="w-full h-full flex items-center justify-center">
-                                <Camera className="w-6 h-6 text-zinc-400" />
-                              </div>
-                            )}
-                            <div className="absolute inset-0 bg-gradient-to-t from-zinc-950/80 via-zinc-950/20 to-transparent p-2.5 flex flex-col justify-end text-white pointer-events-none">
-                              <span className="text-[10px] font-semibold text-emerald-400 uppercase tracking-wider">
-                                {spot.category || 'Wisata'}
-                              </span>
-                              <h6 className="text-xs font-bold leading-tight line-clamp-1">
-                                {spot.name}
-                              </h6>
-                              <p className="text-[10px] text-zinc-300 mt-0.5">
-                                HTM: {spot.entrance_fee || 'Belum diketahui'}
+                            <ResultPhoto kind={kind} name={place.name} source={placePhoto(place)} />
+                            <div className="mt-2">
+                              <p className="text-xs text-zinc-600 dark:text-zinc-300">
+                                {kind === 'attraction' ? place.category || 'Wisata' : 'Kuliner'}
                               </p>
-                            </div>
-                          </div>
-                        ))}
-
-                        {itinerary.culinary?.map((food: any, fIdx: number) => (
-                          <div
-                            key={`food-${fIdx}`}
-                            className="relative h-36 rounded-2xl overflow-hidden shadow-sm border border-zinc-200/60 dark:border-zinc-800 group bg-zinc-100 dark:bg-zinc-800"
-                          >
-                            {food.image_url ? (
-                              <img
-                                src={food.image_url}
-                                alt={food.name}
-                                className="w-full h-full object-cover group-hover:scale-110 transition-all duration-500"
-                              />
-                            ) : (
-                              <div className="w-full h-full flex items-center justify-center">
-                                <Utensils className="w-6 h-6 text-zinc-400" />
-                              </div>
-                            )}
-                            <div className="absolute inset-0 bg-gradient-to-t from-zinc-950/80 via-zinc-950/20 to-transparent p-2.5 flex flex-col justify-end text-white pointer-events-none">
-                              <span className="text-[10px] font-semibold text-amber-400 uppercase tracking-wider">
-                                Kuliner
-                              </span>
-                              <h6 className="text-xs font-bold leading-tight line-clamp-1">
-                                {food.name}
-                              </h6>
-                              {food.price_range && (
-                                <p className="text-[10px] text-zinc-300 mt-0.5">{food.price_range}</p>
+                              <h6 className="text-sm font-semibold">{place.name}</h6>
+                              {kind === 'attraction' ? (
+                                <p className="text-xs text-zinc-600 dark:text-zinc-300">
+                                  HTM: {place.entrance_fee || 'Belum diketahui'}
+                                </p>
+                              ) : place.price_range && (
+                                <p className="text-xs text-zinc-600 dark:text-zinc-300">{place.price_range}</p>
                               )}
+                              <a
+                                href={
+                                  guidePlaceFor(itinerary.destination, place.name)?.mapsUrl ||
+                                  `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                                    place.name + ' ' + itinerary.destination
+                                  )}`
+                                }
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={
+                                  guidePlaceFor(itinerary.destination, place.name)
+                                    ? 'Lokasi persis dari Panduan 71 rute 45 tujuan'
+                                    : 'Pencarian Google Maps berdasarkan nama tempat'
+                                }
+                                className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:underline dark:text-blue-300"
+                              >
+                                Buka di Google Maps
+                                <ExternalLink className="h-3 w-3" />
+                              </a>
                             </div>
-                          </div>
-                        ))}
+                          </article>
+                        )))}
                       </div>
-
-                      {!itinerary.attractions?.some((s: any) => s.image_url) &&
-                        !itinerary.culinary?.some((f: any) => f.image_url) &&
-                        ((itinerary.attractions?.length || itinerary.culinary?.length) > 0) && (
-                          <p className="text-[11px] text-zinc-400">
-                            OpenStreetMap belum menyediakan foto untuk tempat di destinasi ini.
-                          </p>
-                        )}
                     </div>
                   </div>
                 )}
@@ -844,15 +794,15 @@ function ItineraryForm() {
             ) : (
               /* STUNNING 3D EMPTY STATE */
               <div className="glass-card-3d rounded-3xl p-6 sm:p-7 border border-white/60 dark:border-zinc-800/80 shadow-2xl text-center relative overflow-hidden group">
-                <div className="relative mx-auto w-44 h-44 sm:w-52 sm:h-52 mb-4 rounded-3xl overflow-hidden shadow-2xl shadow-blue-500/15 border-2 border-white/80 dark:border-zinc-700/80 transform-style-3d hover:scale-105 transition-all duration-500 animate-float-3d">
+                <div className="relative mx-auto w-44 h-44 sm:w-52 sm:h-52 mb-4 rounded-3xl overflow-hidden shadow-2xl shadow-blue-500/15 border-2 border-white/80 dark:border-zinc-700/80 transform-style-3d transition-colors duration-500">
                   <img
                     src="/images/map-3d.jpg"
                     alt="Peta Wisata 3D"
                     className="w-full h-full object-cover"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-zinc-950/40 via-transparent to-transparent pointer-events-none" />
-                  <div className="absolute bottom-2.5 left-2.5 right-2.5 bg-white/90 dark:bg-zinc-900/90 backdrop-blur-md py-1 px-2.5 rounded-xl border border-white/60 shadow-lg text-[10px] font-bold text-zinc-800 dark:text-zinc-200 flex items-center justify-center gap-1.5">
-                    <Navigation className="w-3 h-3 text-blue-600 animate-bounce" />
+                  <div className="absolute bottom-2.5 left-2.5 right-2.5 bg-white/90 dark:bg-zinc-900/90 py-1 px-2.5 rounded-xl border border-white/60 shadow-lg text-xs font-bold text-zinc-800 dark:text-zinc-200 flex items-center justify-center gap-1.5">
+                    <Navigation className="w-3 h-3 text-blue-600" />
                     <span>Rute Visual Berdimensi 3D</span>
                   </div>
                 </div>
@@ -870,7 +820,7 @@ function ItineraryForm() {
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-8 pt-6 border-t border-zinc-100 dark:border-zinc-800 text-left">
+                <div className="grid grid-cols-1 sm:grid-cols-[1.1fr_1fr_1fr] gap-3 mt-8 pt-6 border-t border-zinc-100 dark:border-zinc-800 text-left">
                   <div className="p-3 rounded-2xl bg-blue-50/50 dark:bg-blue-950/20 border border-blue-100 dark:border-blue-900/30">
                     <div className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center shadow-md mb-2">
                       <Clock className="w-4 h-4" />
@@ -908,9 +858,13 @@ export default function ItineraryPage() {
   return (
     <Suspense
       fallback={
-        <div className="bg-zinc-50 dark:bg-zinc-950 min-h-screen py-16 text-center">
-          <div className="w-10 h-10 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
-          <p className="text-zinc-500 text-sm">Memuat AI Planner 3D...</p>
+        <div className="bg-zinc-50 dark:bg-zinc-950 min-h-screen py-16 px-4 flex items-center justify-center">
+          <TravelLoading
+            mode="all"
+            variant="card"
+            className="max-w-md"
+            label="Memuat AI Planner 3D..."
+          />
         </div>
       }
     >

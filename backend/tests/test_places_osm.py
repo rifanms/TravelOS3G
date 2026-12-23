@@ -80,7 +80,9 @@ class StubOverpassHttp:
     async def post_form_json(self, url, data=None, headers=None, **kwargs):
         query = (data or {}).get("data", "")
         self.post_calls.append(query)
-        if "amenity" in query:
+        # Query kuliner ditandai dengan amenity restoran/kafe; query atraksi
+        # kini juga memuat amenity=place_of_worship, jadi jangan hanya cek "amenity".
+        if "restaurant|cafe|fast_food" in query:
             return CULINARY_ELEMENTS
         return ATTRACTION_ELEMENTS
 

@@ -17,7 +17,6 @@ from src.database.connection import DatabaseConnection
 from src.database.encryption import EncryptionManager
 from src.database.dal import DataAccessLayer
 from src.scraper.orchestrator import ScraperOrchestrator, NO_LIVE_PROVIDER_NOTE
-from src.providers.registry import providers_health
 from src.price_monitor.monitor import PriceMonitor
 from src.ai.itinerary_service import ItineraryService
 from src.ai.rag_controller import build_allowed_places, normalize_name
@@ -25,6 +24,7 @@ from src.itinerary.scheduler import build_trip_from_days, build_trip_from_pool
 from src.weather.scheduler import WeatherScheduler
 from src.ocr.scanner import PassportScanner
 from src.offline_cache.fetcher import OfflineCacheFetcher, OSM_SOURCE
+from src.places.mapping import CATEGORIES, CATEGORY_LODGING
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)
@@ -142,6 +142,11 @@ async def health_check():
         "timestamp": datetime.now().isoformat()
     }
 
+@app.get("/health")
+async def health_root():
+    """Health check singkat untuk platform hosting (Render/Railway dsb.)."""
+    return {"status": "ok"}
+
 @app.get("/api/providers/health")
 async def get_providers_health():
     """Status provider tiket & sumber tempat (tanpa memanggil jaringan).
@@ -150,7 +155,8 @@ async def get_providers_health():
     dikonfigurasi — supaya ketiadaan data tidak disalahartikan sebagai error.
     """
     return {
-        "providers": providers_health(),
+        "providers": scraper.providers_status(),
+        "resilience": scraper.resilience_info(),
         "hotels": {
             # Jujur: tidak ada API harga hotel yang tersedia lagi.
             "price_api_available": False,
@@ -240,12 +246,16 @@ async def search(request: SearchRequest):
                 logger.warning(f"Failed to save hotel price record: {e}")
 
         # 3. Data tempat wisata & kuliner (Fase 2, OpenStreetMap).
-        #    Respons TIDAK menunggu Overpass: cache segar dipakai langsung, dan
-        #    bila kedaluwarsa pengambilan berjalan di latar belakang.
-        places_result = await cache_fetcher.ensure_destination(request.destination)
+        #    Pencarian pertama boleh menunggu sebentar (maks. 20 detik) agar
+        #    tempat wisata langsung tampil; lewat itu pengambilan dilanjutkan
+        #    di latar belakang (UI menampilkan status "sedang diambil").
+        places_result = await cache_fetcher.ensure_destination(
+            request.destination, categories=[*CATEGORIES, CATEGORY_LODGING], wait_seconds=20
+        )
         detailed_recs = cache_fetcher.get_detailed_recommendations(request.destination)
         attractions = [dict(a) for a in detailed_recs.get("attractions", [])]
         culinary = [dict(c) for c in detailed_recs.get("culinary", [])]
+        lodging = getattr(places_result, "lodging", [])
         venues = cache_fetcher.get_cached_venues(request.destination)
 
         # Provenance TIKET/HOTEL: live hanya bila ada penawaran nyata dari provider.
@@ -254,7 +264,7 @@ async def search(request: SearchRequest):
         ticket_verified = external_verified or hotel_verified
         # Provenance TEMPAT (terpisah): OSM nyata, tidak pernah disamakan
         # dengan status tiket di atas.
-        places_verified = bool(places_result.source_verified and (attractions or culinary))
+        places_verified = bool(places_result.source_verified and (attractions or culinary or lodging))
 
         providers_status = list(transport_res.get("providers_status", [])) + list(
             hotel_result.get("providers_status", [])
@@ -281,11 +291,12 @@ async def search(request: SearchRequest):
             "transports": all_transports,
             "comparison_summary": comparison_summary,
             "hotels": hotels,
+            "lodging": lodging,
             "attractions": attractions,
             "culinary": culinary,
             "venues": venues,
             "places": {
-                "data_source": OSM_SOURCE if venues else None,
+                "data_source": OSM_SOURCE if venues or lodging else None,
                 "source_verified": places_verified,
                 "is_simulated": False,
                 "is_stale": places_result.is_stale,
@@ -337,6 +348,11 @@ def no_live_provider_response(
     pencarian resmi (mis. KAI Access / Tiket.com / Traveloka).
     """
     res = transport_res or {}
+    # Tempat wisata/kuliner tidak bergantung pada provider tiket live: sertakan
+    # data nyata yang sudah ada (OSM) supaya tidak hilang hanya karena harga
+    # tiket belum tersedia. Tidak ada harga yang dikarang.
+    places = res.get("places_result")
+    snapshot = res.get("places_snapshot") or {}
     return {
         "success": True,
         "fallback": True,
@@ -353,6 +369,18 @@ def no_live_provider_response(
         "all_sorted_by_price": res.get("all_sorted_by_price", []),
         "comparison_summary": res.get("comparison_summary", {}),
         "total_count": res.get("total_count", 0),
+        "attractions": snapshot.get("attractions", []),
+        "culinary": snapshot.get("culinary", []),
+        "places": {
+            "data_source": OSM_SOURCE if snapshot else None,
+            "source_verified": bool(snapshot.get("source_verified", False)),
+            "is_simulated": False,
+            "is_stale": bool(getattr(places, "is_stale", False)),
+            "loading": bool(getattr(places, "loading", False)),
+            "attraction_count": len(snapshot.get("attractions", [])),
+            "culinary_count": len(snapshot.get("culinary", [])),
+            "note": getattr(places, "note", None),
+        },
     }
 
 
@@ -366,8 +394,24 @@ async def get_tickets_search(
     """Endpoint modular untuk pencarian dan pembandingan tiket transportasi (Kereta & Pesawat)."""
     if not destination:
         raise HTTPException(status_code=400, detail="Parameter 'destination' wajib diisi.")
-    
+
     search_date = date or datetime.now().strftime("%Y-%m-%d")
+
+    # Tempat wisata & kuliner diambil dari cache lokal (tanpa jaringan) supaya
+    # selalu tersedia, apa pun hasil pencarian tiket. Ini data OSM nyata atau
+    # kosong jujur, bukan karangan.
+    try:
+        places_snapshot = cache_fetcher.snapshot(destination)
+        places_payload = {
+            "attractions": [dict(place) for place in places_snapshot.attractions],
+            "culinary": [dict(place) for place in places_snapshot.culinary],
+            "source_verified": bool(places_snapshot.source_verified),
+        }
+    except Exception as e:
+        logger.warning("Gagal membaca cache tempat untuk %s: %s", destination, e)
+        places_snapshot = None
+        places_payload = {"attractions": [], "culinary": [], "source_verified": False}
+
     try:
         transport_res = await scraper.scrape_transportation(
             origin=origin,
@@ -378,6 +422,11 @@ async def get_tickets_search(
     except Exception as e:
         logger.error(f"Error fetching tickets: {e}", exc_info=True)
         transport_res = {}
+    transport_res = {
+        **(transport_res or {}),
+        "places_result": places_snapshot,
+        "places_snapshot": places_payload,
+    }
 
     # Label live hanya jika sumber eksternal benar-benar terverifikasi.
     if not transport_res.get("external_source_verified", False):
@@ -409,7 +458,16 @@ async def get_tickets_search(
         "flights": transport_res.get("flights", []),
         "all_sorted_by_price": transport_res.get("all_sorted_by_price", []),
         "comparison_summary": transport_res.get("comparison_summary", {}),
-        "total_count": transport_res.get("total_count", 0)
+        "total_count": transport_res.get("total_count", 0),
+        "attractions": places_payload["attractions"],
+        "culinary": places_payload["culinary"],
+        "places": {
+            "data_source": OSM_SOURCE if places_payload["attractions"] or places_payload["culinary"] else None,
+            "source_verified": places_payload["source_verified"],
+            "is_simulated": False,
+            "attraction_count": len(places_payload["attractions"]),
+            "culinary_count": len(places_payload["culinary"]),
+        },
     }
 
 @app.post("/api/tickets/search")
@@ -744,8 +802,12 @@ async def generate_itinerary(request: ItineraryRequest):
         except Exception:
             start_date = datetime.now().date()
 
-        # 1. Tempat NYATA dari Fase 2 (OSM). Tidak memblokir menunggu Overpass.
-        places_result = await cache_fetcher.ensure_destination(request.destination)
+        # 1. Tempat NYATA dari Fase 2 (OSM). Untuk generate itinerary, tunggu
+        #    sebentar (maks. 45 detik) supaya daftar wisata benar-benar terisi;
+        #    lewat dari itu baru dialihkan ke refresh latar belakang.
+        places_result = await cache_fetcher.ensure_destination(
+            request.destination, wait_seconds=45
+        )
         attractions = [dict(a) for a in places_result.attractions]
         culinary = [dict(c) for c in places_result.culinary]
 
@@ -885,6 +947,22 @@ async def get_place_photo(key: str):
     # Cegah endpoint ini menjadi proxy terbuka (SSRF).
     if not str(place.photo_url).startswith("https://places.googleapis.com/"):
         raise HTTPException(status_code=400, detail="Sumber foto tidak didukung.")
+    # Kunci keras kuota gratis bulanan agar tidak melebihi batas free tier.
+    cfg = get_config()
+    month_key = f"google_photo:{datetime.utcnow().strftime('%Y-%m')}"
+    allowed, used = dal.try_consume_api_quota(
+        month_key, int(cfg.places.google_monthly_photo_limit)
+    )
+    if not allowed:
+        logger.warning(
+            "Google Places Photo dikunci: kuota gratis bulanan tercapai (%d/%d).",
+            used,
+            cfg.places.google_monthly_photo_limit,
+        )
+        raise HTTPException(
+            status_code=429,
+            detail="Kuota gratis bulanan foto Google Places tercapai; dikunci otomatis agar tetap Rp0.",
+        )
     try:
         content, media_type = await cache_fetcher.service.http.get_bytes(
             place.photo_url, timeout_seconds=15.0
@@ -922,5 +1000,14 @@ async def update_settings(settings: SettingsModel):
         raise HTTPException(status_code=500, detail=str(e))
 
 if __name__ == "__main__":
+    import os
+
     import uvicorn
-    uvicorn.run(app, host="127.0.0.1", port=8000, log_level="info")
+
+    # PORT diisi otomatis oleh platform hosting; lokal tetap 8000.
+    uvicorn.run(
+        app,
+        host="0.0.0.0",
+        port=int(os.getenv("PORT", "8000")),
+        log_level="info",
+    )

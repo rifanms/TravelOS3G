@@ -1,0 +1,29 @@
+services:
+  # Backend FastAPI untuk hosting (Render/Railway). Port diambil dari $PORT.
+  - type: web
+    name: travelos-backend
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn src.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      # Isi di dashboard Render (jangan commit kunci asli):
+      - key: TRAVELPAYOUTS_TOKEN
+        sync: false
+      - key: GOOGLE_PLACES_API_KEY
+        sync: false
+      - key: HTTP_USER_AGENT
+        value: TravelOS/1.0 (+https://github.com/travel-os)
+
+  # Frontend Next.js (bukan static site: memakai route handler proxy).
+  - type: web
+    name: travelos-frontend
+    runtime: node
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start -- --hostname 0.0.0.0 --port $PORT
+    envVars:
+      # URL backend publik, mis. https://travelos-backend.onrender.com
+      - key: BACKEND_URL
+        sync: false

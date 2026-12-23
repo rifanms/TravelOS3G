@@ -1,0 +1,29 @@
+[
+ {
+  "waived": [],
+  "sections": [
+   "search",
+   "results",
+   "itinerary",
+   "monitor",
+   "settings",
+   "status"
+  ],
+  "nav": "existing responsive top navigation",
+  "depth": "restyle",
+  "scope": "app",
+  "footer": "existing",
+  "axes": "solid blue, neutral raised surfaces",
+  "shape": "existing app shell",
+  "signature": "raised travel platforms",
+  "photos": [],
+  "entry": "Travel OS",
+  "mode": "redesign",
+  "theme": "Travel OS blue",
+  "hero": "existing landing",
+  "fingerprint": "travel-platform",
+  "prompt": "Audit Travel OS and add lightweight 3D search and booking feedback",
+  "imagery": "inline transport and hotel symbols",
+  "date": "2026-12-17"
+ }
+]

@@ -1022,3 +1022,163 @@ Tes: `pytest -q -> 183 passed`.
 
 
 
+# LAMPIRAN H - FASE 4: Ketahanan & Observability (22 Okt 2026)
+
+## H.1 Prinsip
+
+1. **Kegagalan satu provider tidak boleh memperlambat seluruh pencarian.**
+   Timeout per jenis provider + retry terbatas + circuit breaker.
+2. **Retry hanya untuk kegagalan transien** (timeout, jaringan putus,
+   HTTP 429/5xx). Kesalahan konfigurasi (token salah, 401/403/404) langsung
+   dilaporkan tanpa diulang — tidak menghabiskan kuota.
+3. **Observability tidak boleh mengubah kebenaran data.** Metrik hanya
+   mencatat apa yang terjadi; provider yang gagal tetap `ok=false` dan tidak
+   menghasilkan harga karangan.
+
+## H.2 Perubahan kode
+
+| Berkas | Isi |
+|---|---|
+| `backend/src/providers/resilience.py` (baru) | `CircuitBreaker` (closed → open → half_open), `CircuitBreakerRegistry`, `RetryPolicy` (exponential backoff + cap), `is_retryable()`, `run_with_retry()` |
+| `backend/src/observability.py` (baru) | `log_event()` (satu baris JSON), `ProviderMetrics` & `MetricsRegistry` (calls/sukses/gagal/retry/timeout/latency/error terakhir) |
+| `backend/src/scraper/orchestrator.py` | Breaker per provider, retry transien, timeout proporsional, `providers_status()`, `resilience_info()`, log event terstruktur |
+| `backend/src/providers/base.py` | `ProviderStatus` menambah `attempts`, `breaker_state`, `skipped`, `timeout_seconds` |
+| `backend/src/config.py` | Konfigurasi timeout per jenis, retry, dan breaker (env) |
+| `backend/src/main.py` | `GET /api/providers/health` mengembalikan state breaker + metrik + kebijakan aktif |
+| `frontend/app/api/providers/health/route.ts` (baru) | Proxy server-side ke backend (URL backend tidak diekspos) |
+| `frontend/app/lib/providerHealth.ts` (baru) | Logika murni: normalisasi state, label jujur, ringkasan, format latency |
+| `frontend/app/status/page.tsx` (baru) | Panel **Kesehatan Sumber Data** (auto-refresh 30 dtk) |
+| `frontend/app/components/Navigation.tsx` | Menu **Status** |
+| `backend/tests/test_resilience.py` (baru) | 16 tes breaker/retry/timeout/metrik/log |
+| `frontend/tests/provider-health.test.mjs` (baru) | 10 tes logika panel status |
+
+## H.3 Konfigurasi baru (`backend/.env`)
+
+```env
+PROVIDER_TIMEOUT_SECONDS=8            # fallback
+PROVIDER_TIMEOUT_FLIGHT_SECONDS=10    # jaringan provider
+PROVIDER_TIMEOUT_TRAIN_SECONDS=5      # tautan resmi (tanpa jaringan)
+PROVIDER_TIMEOUT_HOTEL_SECONDS=6
+PROVIDER_RETRY_ATTEMPTS=1             # total percobaan = 1 + retry
+PROVIDER_RETRY_BACKOFF_SECONDS=0.5
+PROVIDER_RETRY_MAX_BACKOFF_SECONDS=4
+PROVIDER_BREAKER_FAILURES=3
+PROVIDER_BREAKER_RECOVERY_SECONDS=60
+```
+
+Semua nilai punya default aman; tidak ada kredensial baru yang diperlukan.
+
+## H.4 Bukti runtime (server nyata, 22 Okt 2026)
+
+```
+GET /api/providers/health
+  → providers[].breaker.state = "closed"
+  → providers[].metrics = {calls, successes, failures, retries, timeouts,
+                            average_latency_ms, success_rate, last_error, ...}
+  → providers[].available = true
+  → resilience.timeouts_seconds = {"flight": 10.0, "train": 5.0, "hotel": 6.0}
+  → resilience.breaker_failure_threshold = 3
+
+POST /api/search (Jakarta → Bandung)
+  → providers_status[flight].attempts = 1, timeout_seconds = 10.0
+  → providers_status[train].attempts = 1, timeout_seconds = 5.0
+  → providers_status[hotel].attempts = 1, timeout_seconds = 6.0
+  → data_source = "no_live_provider" (tetap jujur; tidak ada harga karangan)
+```
+
+Log terstruktur yang benar-benar tercetak:
+
+```json
+{"event": "provider_call", "provider": "travelpayouts_flights", "kind": "flight",
+ "ok": true, "latency_ms": 1115, "offer_count": 0, "attempts": 1,
+ "timeout_seconds": 10.0, "breaker_state": "closed", "ts": "..."}
+
+{"event": "provider_aggregate", "kinds": ["flight", "train"], "called": 2,
+ "ok": 2, "failed": 0, "skipped": 0, "offers": 3, "ts": "..."}
+```
+
+Saat transien, log `provider_retry` mencatat `next_attempt`, `delay_seconds`,
+dan `error` asli. Saat breaker terbuka, log `provider_skipped` mencatat
+`reason="circuit_open"` + `retry_after_seconds`.
+
+## H.5 Hasil test suite (setelah Fase 4)
+
+```
+backend : pytest -q        → 199 passed
+frontend: npm test         → 44 passed
+frontend: npx tsc --noEmit → exit 0
+```
+
+Tes baru mencakup: breaker membuka setelah ambang, half-open hanya satu uji,
+gagal saat half-open membuka kembali, retry hanya untuk 5xx/429/timeout,
+kesalahan konfigurasi tidak diulang, timeout proporsional per jenis provider,
+metrik & log JSON, serta label UI yang tidak pernah mengklaim sehat palsu.
+
+## H.6 Batasan jujur Fase 4
+
+1. **Metrik bersifat in-memory** — hilang saat backend restart dan tidak
+   dibagi antar worker. Ini disengaja (tanpa database tambahan); panel
+   menampilkan waktu "terakhir diperiksa" agar tidak disalahartikan sebagai
+   riwayat permanen.
+2. **`/api/providers/health` tidak memanggil jaringan.** Ia melaporkan state
+   terakhir, bukan probe langsung — supaya membuka panel tidak menghabiskan
+   kuota provider. Gunakan pencarian nyata untuk memperbarui metrik.
+3. **Circuit breaker per proses.** Bila backend dijalankan dengan banyak
+   worker, tiap worker punya state sendiri.
+4. **Fase 4 hanya mencakup provider tiket.** Overpass/Nominatim sudah punya
+   retry + mirror + cache sendiri (Fase 2); metriknya belum disatukan ke panel.
+5. **Belum ada alerting/notifikasi otomatis** saat breaker terbuka; status
+   hanya terlihat di panel dan log. Notifikasi harga tetap terpisah di
+   `price_monitor`.
+
+
+# LAMPIRAN I — Repository hygiene (Fase 5, 4 Des 2026)
+
+## I.1 Konteks
+
+Setelah Fase 0–4 selesai, masih ada sisa artefak dari fase awal yang tidak
+dipakai dan berpotensi membingungkan (mis. entrypoint lama, venv rusak, berkas
+database kosong). Tidak ada fitur baru di fase ini; tujuannya hanya
+menstabilkan dan merapikan repositori.
+
+## I.2 Yang dihapus
+
+| Item | Alasan |
+|---|---|
+| `backend/main.py` | Entrypoint **lama** (berisi logika data simulasi). Tidak diimpor siapa pun; seluruh test memakai `src.main`. Semua dokumentasi & Docker memakai `src.main:app`. |
+| `backend/venv/` | Virtualenv rusak (dibuat di Linux/WSL, `python.exe` menunjuk `/usr/bin/python.exe`). Virtualenv yang benar adalah `.venv` (CPython 3.12.15). |
+| `backend/data/travel_os.db` | Berkas 0 byte tanpa tabel. Database aktif adalah `data/travelos.db`. |
+| `backend/uv` | File 0 byte sisa perintah, bukan binary/direktori. |
+| `frontend/app/components/VisualItineraryDisplay.tsx` | Dead code (tidak diimpor) yang membuat test anti-fabrikasi gagal karena masih ada. |
+
+## I.3 Hasil verifikasi setelah pembersihan
+
+```
+backend : pytest -q          -> 206 passed, 5 warnings, 0 errors
+frontend: npx tsc --noEmit   -> exit 0
+frontend: npm test           -> 44 passed, 0 failed
+```
+
+Warnings backend hanya berasal dari dependensi (`starlette`/`pytesseract`) dan
+`datetime.utcnow()` pada endpoint foto Google — bukan kegagalan test.
+
+## I.4 Yang sengaja TIDAK dihapus (butuh keputusan Anda)
+
+Beberapa berkas masih berupa skrip generator sekali-pakai atau arsip, dan
+**tidak** dihapus agar tidak menghilangkan pekerjaan yang mungkin masih Anda
+butuhkan:
+
+- `backend/write_all_db_files.py`, `create_*.py`, `step1.py`, `step2.py`,
+  `temp_writer*.py`, `make_*.py`, `recreate_notifier.py`
+- `_create_files.py`, `create_database_module.py`, `create_frontend_files.py`,
+  `generate_frontend.js`, `write_encryption.py` (root proyek)
+- `Travel OS.rar` (di luar repo)
+
+Bila ingin, berkas-berkas itu bisa dipindahkan ke folder `scripts/` atau
+dihapus pada langkah berikutnya.
+
+
+
+
+
+

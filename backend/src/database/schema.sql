@@ -103,3 +103,10 @@ CREATE INDEX IF NOT EXISTS idx_itineraries_destination ON itineraries(destinatio
 CREATE INDEX IF NOT EXISTS idx_documents_type ON documents(doc_type);
 CREATE INDEX IF NOT EXISTS idx_venues_destination ON venues(destination);
 CREATE INDEX IF NOT EXISTS idx_places_destination ON places(destination_norm, category);
+
+-- Monthly API quota tracking (prevents exceeding free-tier limits)
+CREATE TABLE IF NOT EXISTS api_usage (
+ usage_key TEXT PRIMARY KEY,
+ count INTEGER NOT NULL DEFAULT 0,
+ updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);

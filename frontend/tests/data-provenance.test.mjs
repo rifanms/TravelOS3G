@@ -212,8 +212,8 @@ test('UI menampilkan status sumber data dengan jelas', () => {
 
   const results = file('results/page.tsx');
   assert.ok(
-    results.includes('Data SIMULASI'),
-    'Halaman hasil pencarian harus menampilkan banner sumber data'
+    results.includes('Data simulasi.'),
+    'Hasil dari data simulasi tetap diberi label di ringkasan pencarian'
   );
 
   const monitor = file('monitor/page.tsx');
@@ -325,12 +325,13 @@ test('route handler meneruskan tautan resmi & status provider dari backend', () 
   );
 });
 
-test('halaman hasil memisahkan "tidak ada provider live" dari "data simulasi"', () => {
+test('halaman hasil menampilkan pesan ringkas dan tautan resmi ketika tarif kosong', () => {
   const results = file('results/page.tsx');
   assert.ok(
-    results.includes('Tidak ada provider tiket live yang aktif'),
-    'harus ada pesan khusus saat tidak ada provider live'
+    results.includes('Belum ada tarif untuk rute dan moda ini.'),
+    'hasil kosong harus memiliki pesan ringkas'
   );
+  assert.ok(!results.includes('Tidak ada provider tiket live yang aktif'));
   assert.ok(
     results.includes('booking_links'),
     'halaman hasil harus menampilkan tautan pencarian resmi'

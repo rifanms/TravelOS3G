@@ -6,6 +6,8 @@ WORKDIR /app
 # URL backend untuk route handler proxy. Nilai ini bisa di-inline saat build,
 # jadi disetel di sini (dan lagi di stage runner) agar konsisten.
 ENV BACKEND_URL=http://backend:8000
+# Docker memakai output standalone (server.js); lihat next.config.ts.
+ENV NEXT_OUTPUT=standalone
 
 COPY package.json .
 RUN npm install

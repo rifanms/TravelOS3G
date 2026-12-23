@@ -60,15 +60,25 @@ class OfflineCacheFetcher:
         return result.count
 
     async def ensure_destination(
-        self, destination: str, categories: Optional[List[str]] = None
+        self,
+        destination: str,
+        categories: Optional[List[str]] = None,
+        wait_seconds: float = 0.0,
     ) -> PlacesResult:
-        """Pastikan data destinasi tersedia tanpa memblokir permintaan.
+        """Pastikan data destinasi tersedia.
 
-        Cache segar dipakai langsung; bila tidak, cache lama disajikan sambil
-        pengambilan OSM berjalan di latar belakang (``loading=True``).
+        - ``wait_seconds=0``: respons tidak memblokir. Cache segar dipakai
+          langsung; bila tidak, cache lama disajikan sambil pengambilan OSM
+          berjalan di latar belakang (``loading=True``).
+        - ``wait_seconds>0``: bila cache belum segar, coba ambil data secara
+          sinkron sampai batas waktu ini; lewat batas baru dialihkan ke
+          refresh latar belakang.
         """
         return await self.service.get_places(
-            destination, categories=categories, allow_background_refresh=True
+            destination,
+            categories=categories,
+            allow_background_refresh=True,
+            wait_seconds=wait_seconds,
         )
 
     def snapshot(self, destination: str) -> PlacesResult:

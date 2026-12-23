@@ -1,6 +1,9 @@
 'use client';
 
-import { Star, MapPin, Building2, Train, Plane, Clock, Bell, ExternalLink, ShieldCheck, AlertTriangle, Tag } from 'lucide-react';
+import ResultPhoto from './ResultPhoto';
+import BookingLink from './BookingLink';
+
+import { MapPin, Building2, Train, Plane, Clock, Bell, ExternalLink, ShieldCheck, AlertTriangle, Tag } from 'lucide-react';
 
 type PriceCardProps = {
   source: string;
@@ -86,7 +89,7 @@ export default function PriceCard({
 
   return (
     <div
-      className={`relative glass-card-3d rounded-3xl overflow-hidden transition-all duration-300 flex flex-col justify-between group ${
+      className={`relative glass-card-3d rounded-3xl overflow-hidden transition-colors duration-300 flex flex-col justify-between group ${
         isCheapest
           ? 'border-2 border-emerald-500/80 ring-2 ring-emerald-500/20 shadow-emerald-500/10'
           : 'border border-zinc-200/80 dark:border-zinc-800'
@@ -94,7 +97,7 @@ export default function PriceCard({
     >
       {/* Badge Paling Murah 3D */}
       {isCheapest && (
-        <div className="absolute top-3 left-3 z-10 bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-[11px] font-bold px-3 py-1 rounded-full shadow-lg shadow-emerald-600/30 flex items-center gap-1.5 animate-pulse-glow">
+        <div className="absolute top-3 left-3 z-10 bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-[11px] font-bold px-3 py-1 rounded-full shadow-lg shadow-emerald-600/30 flex items-center gap-1.5">
           {isVerified ? (
             <ShieldCheck className="w-3.5 h-3.5 text-amber-300" />
           ) : (
@@ -151,27 +154,16 @@ export default function PriceCard({
         </span>
       </div>
 
-      {/* GAMBAR KHUSUS UNTUK HOTEL / PENGINAPAN */}
-      {isHotel && details?.image_url && (
-        <div className="relative w-full h-44 overflow-hidden">
-          <img
-            src={details.image_url}
-            alt={details.name || 'Hotel'}
-            className="w-full h-full object-cover group-hover:scale-105 transition-all duration-500"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-zinc-950/70 via-transparent to-transparent pointer-events-none" />
-          {details.rating && (
-            <div className="absolute top-3 right-3 bg-zinc-950/70 backdrop-blur-md px-2.5 py-1 rounded-xl text-xs font-bold text-amber-300 flex items-center gap-1 shadow-md">
-              <Star className="w-3.5 h-3.5 fill-amber-300 text-amber-300" />
-              <span>{details.rating_count ? `${details.rating} (${details.rating_count})` : details.rating}</span>
-            </div>
-          )}
-          <div className="absolute bottom-2.5 left-3 right-3 text-white">
-            <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md bg-blue-600/80 backdrop-blur-md">
-              {details.category || 'Hotel'}
-            </span>
-          </div>
-        </div>
+      <ResultPhoto
+        kind={isHotel ? 'hotel' : isTrain ? 'train' : 'flight'}
+        name={details.name || details.train_name || details.airline || source}
+        source={details.image_url}
+        className="px-4 pt-4"
+      />
+      {isHotel && details.rating && (
+        <p className="px-4 pt-2 text-sm">
+          Rating {details.rating}{details.rating_count ? ' (' + details.rating_count + ' ulasan)' : ''}
+        </p>
       )}
 
       <div className="p-5 flex-1 flex flex-col justify-between">
@@ -184,7 +176,7 @@ export default function PriceCard({
                   <span className="p-1.5 rounded-lg bg-blue-50 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400">
                     {isTrain ? <Train className="w-4 h-4" /> : <Plane className="w-4 h-4" />}
                   </span>
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                  <span className="text-[11px] font-bold  text-zinc-500 dark:text-zinc-400">
                     {isTrain ? 'Kereta Api' : 'Penerbangan'}
                   </span>
                 </div>
@@ -266,7 +258,7 @@ export default function PriceCard({
 
                 {isVerified && details.available_seats && (
                   <p className="text-xs text-amber-600 dark:text-amber-400 font-medium">
-                    ⚡ Tersisa {details.available_seats} kursi lagi
+                    Tersisa {details.available_seats} kursi lagi
                   </p>
                 )}
                 {(isSimulated || isUnverified) && (
@@ -314,7 +306,7 @@ export default function PriceCard({
                 </div>
 
                 <div className="flex items-center justify-between text-xs text-zinc-600 dark:text-zinc-400">
-                  <span>🧳 {details.baggage || 'Termasuk Bagasi'}</span>
+                  <span>Bagasi: {details.baggage || 'Termasuk Bagasi'}</span>
                   <span className="text-blue-600 dark:text-blue-400 font-medium">
                     {details.flight_class || 'Ekonomi'}
                   </span>
@@ -393,7 +385,7 @@ export default function PriceCard({
               <span>Pantau</span>
             </button>
           )}
-          <a
+          <BookingLink mode={isHotel ? 'hotel' : isTrain ? 'train' : 'flight'}
             href={details.booking_url || '#'}
             target="_blank"
             rel="noopener noreferrer"
@@ -402,11 +394,11 @@ export default function PriceCard({
                 ? undefined
                 : `Travel OS tidak memesan tiket. ${sourceLabel} di sini ${isSimulated ? 'adalah simulasi' : 'belum terverifikasi'}; buka ${source} untuk melihat harga resmi.`
             }
-            className="flex-1 btn-3d-primary bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-bold py-2.5 px-4 rounded-xl shadow-md transition-all text-center flex items-center justify-center gap-1.5 cursor-pointer"
+            className="bg-blue-700 flex-1 btn-3d-primary text-white text-xs font-bold py-2.5 px-4 rounded-xl shadow-md transition-colors text-center flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <span>{isVerified && !isIndicative ? `Pesan di ${source}` : `Buka ${source} untuk harga resmi`}</span>
             <ExternalLink className="w-3 h-3" />
-          </a>
+          </BookingLink>
         </div>
 
         {isSimulated && (

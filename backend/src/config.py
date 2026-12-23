@@ -91,13 +91,37 @@ class ProviderConfig:
     travelpayouts_token: str = ""
     travelpayouts_marker: str = ""
     target_currency: str = "IDR"
+    # Timeout fallback untuk jenis provider yang tidak punya override.
     timeout_seconds: float = 8.0
+    # Timeout proporsional per jenis (Fase 4). ``None`` = pakai fallback.
+    timeout_flight_seconds: Optional[float] = None
+    timeout_train_seconds: Optional[float] = None
+    timeout_hotel_seconds: Optional[float] = None
+    # Retry hanya untuk kegagalan transien (timeout/jaringan/5xx/429).
+    retry_attempts: int = 1
+    retry_backoff_seconds: float = 0.5
+    retry_max_backoff_seconds: float = 4.0
+    # Circuit breaker per provider.
+    breaker_failure_threshold: int = 3
+    breaker_recovery_seconds: float = 60.0
     enable_scraping: bool = False
     user_agent: str = DEFAULT_USER_AGENT
 
     @property
     def travelpayouts_enabled(self) -> bool:
         return bool(self.travelpayouts_token)
+
+    def timeout_for_kind(self, kind: str) -> float:
+        """Timeout proporsional: flight butuh jaringan, tautan hampir instan."""
+        overrides = {
+            "flight": self.timeout_flight_seconds,
+            "train": self.timeout_train_seconds,
+            "hotel": self.timeout_hotel_seconds,
+        }
+        value = overrides.get(kind)
+        if value is None or value <= 0:
+            return self.timeout_seconds
+        return float(value)
 
 
 @dataclass(frozen=True)
@@ -106,20 +130,27 @@ class PlacesConfig:
 
     google_places_api_key: str = ""
     nominatim_url: str = "https://nominatim.openstreetmap.org"
-    overpass_url: str = "https://overpass-api.de/api/interpreter"
+    # Mirror Asia (Geofabrik extract, update harian) dipakai lebih dulu karena
+    # fokus aplikasi adalah Indonesia dan server publik utama sering 502.
+    overpass_url: str = "https://ovp.dresel.systems/api-as/interpreter"
     overpass_mirrors: tuple = (
-        "https://overpass.kumi.systems/api/interpreter",
+        "https://overpass-api.de/api/interpreter",
         "https://overpass.private.coffee/api/interpreter",
     )
     overpass_timeout_seconds: float = 45.0
     overpass_attempts: int = 2
     overpass_retry_backoff_seconds: float = 2.0
-    radius_meters: int = 15000
-    max_places_per_category: int = 40
+    # 25 km mencakup area kabupaten/pulau kecil di sekitar pusat destinasi.
+    radius_meters: int = 25000
+    max_places_per_category: int = 100
     geocode_ttl_days: int = 180
     places_ttl_days: int = 30
     google_ttl_days: int = 7
     max_google_calls_per_search: int = 5
+    # Batas panggilan pencarian foto gratis (Wikipedia/Commons) per pencarian.
+    max_wikimedia_calls_per_search: int = 40
+    google_monthly_text_search_limit: int = 950
+    google_monthly_photo_limit: int = 950
     timeout_seconds: float = 12.0
     user_agent: str = DEFAULT_USER_AGENT
 
@@ -159,6 +190,14 @@ class AppConfig:
             travelpayouts_marker=_get_str("TRAVELPAYOUTS_MARKER"),
             target_currency=_get_str("TARGET_CURRENCY", "IDR").upper() or "IDR",
             timeout_seconds=_get_float("PROVIDER_TIMEOUT_SECONDS", 8.0),
+            timeout_flight_seconds=_get_float("PROVIDER_TIMEOUT_FLIGHT_SECONDS", 10.0),
+            timeout_train_seconds=_get_float("PROVIDER_TIMEOUT_TRAIN_SECONDS", 5.0),
+            timeout_hotel_seconds=_get_float("PROVIDER_TIMEOUT_HOTEL_SECONDS", 6.0),
+            retry_attempts=_get_int("PROVIDER_RETRY_ATTEMPTS", 1),
+            retry_backoff_seconds=_get_float("PROVIDER_RETRY_BACKOFF_SECONDS", 0.5),
+            retry_max_backoff_seconds=_get_float("PROVIDER_RETRY_MAX_BACKOFF_SECONDS", 4.0),
+            breaker_failure_threshold=_get_int("PROVIDER_BREAKER_FAILURES", 3),
+            breaker_recovery_seconds=_get_float("PROVIDER_BREAKER_RECOVERY_SECONDS", 60.0),
             enable_scraping=_get_bool("ENABLE_SCRAPING", False),
             user_agent=_get_str("HTTP_USER_AGENT", DEFAULT_USER_AGENT) or DEFAULT_USER_AGENT,
         )
@@ -169,13 +208,13 @@ class AppConfig:
                 "NOMINATIM_URL", "https://nominatim.openstreetmap.org"
             ).rstrip("/"),
             overpass_url=_get_str(
-                "OVERPASS_URL", "https://overpass-api.de/api/interpreter"
+                "OVERPASS_URL", "https://ovp.dresel.systems/api-as/interpreter"
             ),
             overpass_mirrors=tuple(
                 url.strip()
                 for url in _get_str(
                     "OVERPASS_MIRRORS",
-                    "https://overpass.kumi.systems/api/interpreter,"
+                    "https://overpass-api.de/api/interpreter,"
                     "https://overpass.private.coffee/api/interpreter",
                 ).split(",")
                 if url.strip()
@@ -183,12 +222,15 @@ class AppConfig:
             overpass_timeout_seconds=_get_float("OVERPASS_TIMEOUT_SECONDS", 45.0),
             overpass_attempts=_get_int("OVERPASS_ATTEMPTS", 2),
             overpass_retry_backoff_seconds=_get_float("OVERPASS_RETRY_BACKOFF_SECONDS", 2.0),
-            radius_meters=_get_int("PLACES_RADIUS_METERS", 15000),
-            max_places_per_category=_get_int("MAX_PLACES_PER_CATEGORY", 40),
+            radius_meters=_get_int("PLACES_RADIUS_METERS", 25000),
+            max_places_per_category=_get_int("MAX_PLACES_PER_CATEGORY", 100),
             geocode_ttl_days=_get_int("GEOCODE_TTL_DAYS", 180),
             places_ttl_days=_get_int("PLACES_TTL_DAYS", 30),
             google_ttl_days=_get_int("GOOGLE_TTL_DAYS", 7),
             max_google_calls_per_search=_get_int("MAX_GOOGLE_CALLS_PER_SEARCH", 5),
+            max_wikimedia_calls_per_search=_get_int("MAX_WIKIMEDIA_CALLS_PER_SEARCH", 40),
+            google_monthly_text_search_limit=_get_int("GOOGLE_MONTHLY_TEXT_SEARCH_LIMIT", 950),
+            google_monthly_photo_limit=_get_int("GOOGLE_MONTHLY_PHOTO_LIMIT", 950),
             timeout_seconds=_get_float("PLACES_TIMEOUT_SECONDS", 12.0),
             user_agent=_get_str("HTTP_USER_AGENT", DEFAULT_USER_AGENT) or DEFAULT_USER_AGENT,
         )

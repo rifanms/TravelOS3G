@@ -1,32 +1,75 @@
+/* Hallmark · v2.0.0 · scope: app · redesign: restyle · theme: Travel OS blue · signature: raised search controls and travel platforms */
+/* Hallmark · critique: use a solid edge under controls and keep motion confined to pending feedback. */
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
+  --background: #fafafa;
   --foreground: #171717;
+  --travel-surface: #ffffff;
+  --travel-edge: #d4d4d8;
+  --travel-shadow: rgb(24 24 27 / 9%);
+  --travel-focus: #1d4ed8;
+  --travel-field-edge: #767680;
+  --travel-action-edge: #1e3a8a;
+  --travel-scrim: rgb(9 9 11 / 56%);
+  --travel-scene: #eff6ff;
+  --travel-object: #1e40af;
+  --model-ink: #233554;
+  --model-window: #bde7ff;
+  --model-white: #f8fbff;
+  --model-blue: #416fd1;
+  --model-blue-edge: #294e9f;
+  --model-blue-light: #8ab8ff;
+  --model-hotel: #d69151;
+  --model-hotel-edge: #9b562e;
+  --model-hotel-light: #f8d3a1;
+  --travel-font: var(--font-geist-sans, system-ui);
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
+  --font-sans: var(--travel-font);
   --font-mono: var(--font-geist-mono);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
+    --background: #09090b;
     --foreground: #ededed;
+    --travel-surface: #18181b;
+    --travel-edge: #3f3f46;
+    --travel-shadow: rgb(0 0 0 / 28%);
+    --travel-focus: #93c5fd;
+    --travel-field-edge: #8c8c98;
+    --travel-scene: #172554;
+    --travel-object: #bfdbfe;
   }
+}
+
+html,
+body {
+  overflow-x: clip;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
-  overflow-x: hidden;
+  font-family: var(--travel-font);
 }
 
-/* 3D Visual Depth Utilities */
+:is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--travel-focus);
+  outline-offset: 3px;
+  transition: none;
+}
+
+h1, h2, h3 {
+  min-width: 0;
+  overflow-wrap: break-word;
+  text-wrap: balance;
+}
+
 .perspective-1000 {
   perspective: 1000px;
 }
@@ -35,70 +78,232 @@ body {
   transform-style: preserve-3d;
 }
 
-.card-3d {
-  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.3s ease;
-  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.07), 0 4px 6px -2px rgba(0, 0, 0, 0.03);
-}
-
-.card-3d:hover {
-  transform: translateY(-4px) scale(1.01);
-  box-shadow: 0 20px 35px -10px rgba(37, 99, 235, 0.12), 0 10px 15px -5px rgba(0, 0, 0, 0.04);
-}
-
 .glass-card-3d {
-  background: rgba(255, 255, 255, 0.85);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.6);
-  box-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  color: var(--foreground);
+  background: var(--travel-surface);
+  box-shadow: 0 4px 0 var(--travel-edge), 0 12px 18px -12px var(--travel-shadow);
 }
 
-:is(.dark .glass-card-3d) {
-  background: rgba(24, 24, 27, 0.85);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+.card-3d,
+.btn-3d-primary {
+  transition: transform 150ms ease-out;
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .card-3d:hover,
+  .btn-3d-primary:hover:not(:disabled) {
+    transform: translateY(-2px);
+  }
 }
 
 .btn-3d-primary {
-  transition: all 0.15s ease-out;
-  box-shadow: 0 4px 0 #1d4ed8, 0 8px 16px rgba(37, 99, 235, 0.3);
+  box-shadow: 0 3px 0 var(--travel-action-edge);
 }
 
-.btn-3d-primary:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 5px 0 #1d4ed8, 0 12px 20px rgba(37, 99, 235, 0.4);
+.btn-3d-primary:active:not(:disabled) {
+  transform: translateY(2px);
 }
 
-.btn-3d-primary:active {
-  transform: translateY(3px);
-  box-shadow: 0 1px 0 #1d4ed8, 0 4px 8px rgba(37, 99, 235, 0.2);
+.travel-scrim {
+  background: var(--travel-scrim);
 }
 
-@keyframes float3d {
-  0%, 100% {
-    transform: translateY(0px) rotate(0deg);
+.travel-scene {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px;
+  align-items: center;
+  padding: 24px 4px 20px;
+  background: var(--travel-scene);
+  border-radius: 16px;
+}
+
+.travel-scene-item {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  color: var(--travel-object);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+/* Each miniature consists of six-faced solids in the same perspective space. */
+.travel-platform {
+  position: relative;
+  inline-size: min(100%, 96px);
+  block-size: 84px;
+  perspective: 220px;
+}
+
+.travel-model {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform-style: preserve-3d;
+  transform: rotateX(-22deg) rotateY(-32deg);
+  animation: travel-turn 5.6s ease-in-out infinite alternate;
+}
+
+.travel-platform[data-travel-mode="flight"] .travel-model {
+  transform: translateY(-4px) rotateX(-24deg) rotateY(-30deg) rotateZ(-12deg);
+  animation-name: travel-fly;
+}
+
+.travel-solid {
+  position: absolute;
+  left: var(--x, 0px);
+  top: var(--y, 0px);
+  width: var(--w);
+  height: var(--h);
+  transform: translate(-50%, -50%) translateZ(var(--z, 0px));
+  transform-style: preserve-3d;
+  --face: var(--model-blue);
+  --edge: var(--model-blue-edge);
+  --light: var(--model-blue-light);
+}
+
+.travel-solid > span {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--w);
+  height: var(--h);
+  background: var(--face);
+  backface-visibility: hidden;
+}
+
+.travel-solid > [data-face="front"] {
+  transform: translate(-50%, -50%) translateZ(calc(var(--d) / 2));
+}
+
+.travel-solid > [data-face="back"] {
+  transform: translate(-50%, -50%) rotateY(180deg) translateZ(calc(var(--d) / 2));
+}
+
+.travel-solid > :is([data-face="left"], [data-face="right"]) {
+  width: var(--d);
+  background: var(--edge);
+  transform: translate(-50%, -50%) rotateY(var(--turn)) translateZ(calc(var(--w) / 2));
+}
+
+.travel-solid > [data-face="left"] { --turn: -90deg; }
+.travel-solid > [data-face="right"] { --turn: 90deg; }
+
+.travel-solid > :is([data-face="top"], [data-face="bottom"]) {
+  height: var(--d);
+  background: var(--light);
+  transform: translate(-50%, -50%) rotateX(var(--turn)) translateZ(calc(var(--h) / 2));
+}
+
+.travel-solid > [data-face="top"] { --turn: 90deg; }
+.travel-solid > [data-face="bottom"] { --turn: -90deg; background: var(--edge); }
+
+[data-part="carriage"] { --w: 46px; --h: 16px; --d: 16px; --x: -4px; }
+[data-part="cab"] { --w: 13px; --h: 13px; --d: 16px; --x: 23px; --y: 1px; }
+[data-part^="wheel-"] {
+  --w: 8px; --h: 6px; --d: 18px; --y: 10px;
+  --face: var(--model-ink); --edge: var(--model-ink); --light: var(--model-ink);
+}
+[data-part="wheel-one"] { --x: -17px; }
+[data-part="wheel-two"] { --x: 17px; }
+[data-part="rail"] {
+  --w: 68px; --h: 3px; --d: 24px; --y: 15px;
+  --face: var(--model-ink); --edge: var(--model-ink);
+}
+
+[data-part="carriage"] > :is([data-face="front"], [data-face="back"]),
+[data-part="tower"] > :is([data-face="front"], [data-face="back"]) {
+  background-image: linear-gradient(var(--model-window), var(--model-window));
+  background-size: 6px 5px;
+  background-repeat: space no-repeat;
+  background-position: center 4px;
+}
+
+[data-part="cab"] > [data-face="right"] {
+  background: linear-gradient(var(--edge) 20%, var(--model-window) 20% 56%, var(--edge) 56%);
+}
+
+[data-part="fuselage"] {
+  --w: 45px; --h: 9px; --d: 10px;
+  --face: var(--model-white); --light: var(--model-white); --edge: var(--model-blue-light);
+}
+[data-part="nose"] {
+  --w: 9px; --h: 6px; --d: 8px; --x: 26px;
+  --face: var(--model-window); --light: var(--model-white);
+}
+[data-part="wings"] { --w: 12px; --h: 3px; --d: 62px; --y: 4px; --x: -3px; }
+[data-part="tailplane"] { --w: 9px; --h: 3px; --d: 27px; --y: 1px; --x: -19px; }
+[data-part="fin"] { --w: 8px; --h: 12px; --d: 3px; --y: -8px; --x: -19px; }
+
+[data-part="tower"] {
+  --w: 34px; --h: 34px; --d: 25px;
+  --face: var(--model-hotel); --edge: var(--model-hotel-edge); --light: var(--model-hotel-light);
+}
+[data-part="tower"] > :is([data-face="front"], [data-face="back"]) {
+  background-image: linear-gradient(var(--model-window), var(--model-window)),
+    linear-gradient(var(--model-window), var(--model-window));
+  background-repeat: space no-repeat;
+  background-position: center 8px, center 18px;
+}
+[data-part="roof"] {
+  --w: 38px; --h: 4px; --d: 29px; --y: -18px;
+  --face: var(--model-hotel-edge); --light: var(--model-hotel-light);
+}
+[data-part="entrance"] {
+  --w: 10px; --h: 9px; --d: 3px; --z: 13px; --y: 12px;
+  --face: var(--model-ink);
+}
+[data-part="canopy"] { --w: 19px; --h: 3px; --d: 9px; --z: 15px; --y: 6px; }
+
+[data-part="hull"] { --w: 60px; --h: 12px; --d: 22px; --y: 9px; }
+[data-part="deck"] {
+  --w: 48px; --h: 7px; --d: 21px;
+  --face: var(--model-white); --light: var(--model-white);
+}
+[data-part="bridge"] {
+  --w: 22px; --h: 8px; --d: 16px; --x: -5px; --y: -6px;
+  --face: var(--model-window); --light: var(--model-white);
+}
+[data-part="funnel"] { --w: 7px; --h: 8px; --d: 7px; --x: -11px; --y: -13px; }
+
+@keyframes travel-turn {
+  from { transform: translateX(-3px) rotateX(-22deg) rotateY(-38deg); }
+  to { transform: translateX(3px) rotateX(-30deg) rotateY(35deg); }
+}
+
+@keyframes travel-fly {
+  from { transform: translate(-4px, 3px) rotateX(-18deg) rotateY(-34deg) rotateZ(-8deg); }
+  to { transform: translate(4px, -9px) rotateX(-28deg) rotateY(26deg) rotateZ(-16deg); }
+}
+
+.travel-dot {
+  width: 14px;
+  height: 3px;
+  border-radius: 4px;
+  background: var(--travel-object);
+  animation: travel-pending 2.1s ease-in-out infinite alternate;
+}
+
+.travel-dot-delay-1 { animation-delay: 150ms; }
+.travel-dot-delay-2 { animation-delay: 300ms; }
+
+@keyframes travel-pending {
+  from { opacity: 0.3; transform: scaleX(0.7); }
+  to { opacity: 1; transform: scaleX(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .travel-model,
+  .travel-dot {
+    animation: none;
   }
-  50% {
-    transform: translateY(-8px) rotate(1deg);
+
+  .card-3d,
+  .btn-3d-primary {
+    transition: none;
+  }
+
+  .btn-3d-primary:active {
+    transform: none;
   }
 }
-
-.animate-float-3d {
-  animation: float3d 5s ease-in-out infinite;
-}
-
-@keyframes pulseGlow {
-  0%, 100% {
-    opacity: 0.4;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.7;
-    transform: scale(1.06);
-  }
-}
-
-.animate-pulse-glow {
-  animation: pulseGlow 6s ease-in-out infinite;
-}
-

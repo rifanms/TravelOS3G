@@ -11,12 +11,12 @@ Python-based backend for the Travel OS ecosystem.
 
 1. Create a virtual environment:
  ```bash
- python -m venv venv
- ```bash
+ python -m venv .venv
+ ```
 
 2. Activate the virtual environment:
- - Windows: `venv\Scripts\activate`
- - Linux/Mac: `source venv/bin/activate`
+ - Windows: `.venv\Scripts\activate`
+ - Linux/Mac: `source .venv/bin/activate`
 
 3. Install dependencies:
  ```bash
@@ -37,7 +37,10 @@ Python-based backend for the Travel OS ecosystem.
 
 ```bash
 uvicorn src.main:app --reload
-```bash
+```
+
+`src.main:app` adalah satu-satunya entrypoint. Database SQLite disimpan di
+`data/travelos.db` (bukan `travel_os.db`).
 
 ## Testing
 

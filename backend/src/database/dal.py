@@ -327,6 +327,18 @@ class DataAccessLayer:
             )
         return len(rows)
 
+    def clear_place_photos(self, place_keys: List[str]) -> int:
+        """Kosongkan ``photo_url`` untuk tempat tertentu (foto salah/ambigu)."""
+        keys = [key for key in place_keys if key]
+        if not keys:
+            return 0
+        with self.db.transaction() as conn:
+            conn.executemany(
+                "UPDATE places SET photo_url = NULL WHERE place_key = ?",
+                [(key,) for key in keys],
+            )
+        return len(keys)
+
     def get_places(
         self, destination_norm: str, categories: Optional[List[str]] = None
     ) -> List[Place]:
@@ -346,6 +358,41 @@ class DataAccessLayer:
                 (destination_norm,),
             ).fetchall()
         return [Place(**dict(row)) for row in rows]
+
+    def get_api_usage(self, usage_key: str) -> int:
+        """Ambil jumlah pemakaian API untuk kunci tertentu (mis. per bulan)."""
+        conn = self.db.connect()
+        row = conn.execute(
+            "SELECT count FROM api_usage WHERE usage_key = ?", (usage_key,)
+        ).fetchone()
+        return int(row["count"]) if row else 0
+
+    def try_consume_api_quota(self, usage_key: str, limit: int) -> tuple[bool, int]:
+        """Coba pakai 1 kuota secara atomik. Kembalikan ``(allowed, current_count)``.
+
+        Bila ``count >= limit`` (atau ``limit <= 0``), mengembalikan ``(False, count)``
+        tanpa menambah counter — bertindak sebagai kunci keras (hard block).
+        """
+        if limit <= 0:
+            return False, self.get_api_usage(usage_key)
+
+        with self.db.transaction() as conn:
+            row = conn.execute(
+                "SELECT count FROM api_usage WHERE usage_key = ?", (usage_key,)
+            ).fetchone()
+            current = int(row["count"]) if row else 0
+            if current >= limit:
+                return False, current
+            new_count = current + 1
+            conn.execute(
+                """INSERT INTO api_usage (usage_key, count, updated_at)
+                   VALUES (?, ?, CURRENT_TIMESTAMP)
+                   ON CONFLICT(usage_key) DO UPDATE SET
+                       count = excluded.count,
+                       updated_at = CURRENT_TIMESTAMP""",
+                (usage_key, new_count),
+            )
+            return True, new_count
 
     def get_place_by_key(self, place_key: str) -> Optional[Place]:
         """Ambil satu tempat berdasarkan ``place_key`` (dipakai proxy foto)."""

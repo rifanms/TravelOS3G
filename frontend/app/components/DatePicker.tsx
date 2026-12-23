@@ -159,37 +159,28 @@ export default function DatePicker({
       {label && (
         <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1 flex items-center justify-between">
           <span>{label}</span>
-          <span className="text-[10px] text-blue-600 dark:text-blue-400 font-mono font-medium">DD/MM/YYYY</span>
+          <span className="text-xs text-blue-700 dark:text-blue-300 font-medium">DD/MM/YYYY</span>
         </label>
       )}
 
       {/* 3D Glass Trigger Card */}
       <button
         type="button"
+        aria-expanded={isOpen}
         onClick={() => setIsOpen(!isOpen)}
-        className="w-full px-3 py-2.5 bg-white dark:bg-zinc-800/90 border border-zinc-300 dark:border-zinc-700 rounded-xl text-left shadow-sm hover:border-blue-500/80 focus:outline-none focus:ring-2 focus:ring-blue-500/30 transition-all flex items-center justify-between group cursor-pointer"
+        className="w-full px-3 py-2.5 bg-white dark:bg-zinc-800/90 border border-[var(--travel-field-edge)] rounded-xl text-left shadow-sm hover:border-blue-500/80 focus:outline-none focus:ring-2 focus:ring-blue-500/30 transition-colors flex items-center justify-between group cursor-pointer"
       >
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center shadow-md shadow-blue-500/25 group-hover:scale-105 transition-transform flex-shrink-0">
+          <div className="bg-blue-700 w-6 h-6 sm:w-8 sm:h-8 rounded-lg text-white flex items-center justify-center shadow-md shadow-blue-500/25 transition-transform flex-shrink-0">
             <CalendarIcon className="w-4 h-4" />
           </div>
-          <div className="truncate">
-            <div className={`text-sm font-semibold ${value ? 'text-zinc-900 dark:text-white' : 'text-zinc-400'}`}>
+          <div className="min-w-0">
+            <div className={`text-xs font-semibold ${value ? 'text-zinc-900 dark:text-white' : 'text-zinc-400'}`}>
               {formatDisplay(value)}
             </div>
-            {value && (
-              <div className="text-[10px] text-zinc-500 dark:text-zinc-400 font-mono">
-                {manualInput || value}
-              </div>
-            )}
           </div>
         </div>
 
-        <div className="text-zinc-400 group-hover:text-blue-600 transition-colors pl-2 flex-shrink-0">
-          <span className="text-xs font-medium bg-zinc-100 dark:bg-zinc-700 text-zinc-600 dark:text-zinc-300 px-2 py-0.5 rounded-md">
-            Pilih
-          </span>
-        </div>
       </button>
 
       {/* Hidden input to satisfy form required constraint */}
@@ -206,7 +197,7 @@ export default function DatePicker({
 
       {/* 3D Popover Calendar Dropdown */}
       {isOpen && (
-        <div className="absolute z-50 mt-2 w-80 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-xl rounded-2xl shadow-2xl border border-zinc-200/80 dark:border-zinc-700/80 p-4 transform-style-3d animate-in fade-in zoom-in-95 duration-150">
+        <div className="absolute z-50 mt-2 w-80 max-w-full bg-white dark:bg-zinc-900 rounded-2xl shadow-lg border border-zinc-200/80 dark:border-zinc-700/80 p-4 ">
           {/* Calendar Header with 3D Navigation */}
           <div className="flex items-center justify-between mb-3 pb-2 border-b border-zinc-100 dark:border-zinc-800">
             <button
@@ -305,9 +296,9 @@ export default function DatePicker({
                   key={`day-${dayNumber}`}
                   type="button"
                   onClick={() => handleSelectDay(dayNumber)}
-                  className={`h-8 w-8 mx-auto rounded-lg text-xs font-semibold flex items-center justify-center transition-all cursor-pointer ${
+                  className={`h-8 w-8 mx-auto rounded-lg text-xs font-semibold flex items-center justify-center transition-colors cursor-pointer ${
                     isSelected
-                      ? 'bg-gradient-to-tr from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/30 scale-105 font-bold'
+                      ? 'bg-blue-700 text-white shadow-md shadow-blue-500/30 scale-105 font-bold'
                       : isToday
                       ? 'border border-blue-500 text-blue-600 dark:text-blue-400 font-bold bg-blue-50/50 dark:bg-blue-900/20'
                       : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
@@ -334,7 +325,7 @@ export default function DatePicker({
                 }
               }}
               placeholder="DD/MM/YYYY (contoh: 15/09/2026)"
-              className="flex-1 px-2 py-1 text-xs border border-zinc-200 dark:border-zinc-700 rounded-md bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white font-mono focus:ring-1 focus:ring-blue-500 focus:outline-none"
+              className="flex-1 px-2 py-1 text-xs border border-zinc-200 dark:border-zinc-700 rounded-md bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white  focus:ring-1 focus:ring-blue-500 focus:outline-none"
             />
             <button
               type="button"

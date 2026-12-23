@@ -4,6 +4,11 @@ import { buildBackendUrl } from '@/app/lib/backend';
 
 export const dynamic = 'force-dynamic';
 
+// Tanggal hari ini menurut zona waktu Indonesia (server bisa berjalan di UTC).
+function todayInJakarta(): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
+}
+
 // Penanda asal data. Route handler ini TIDAK mengarang harga/jadwal tiket.
 // Bila tidak ada provider live, hasilnya kosong + tautan resmi (booking_links).
 const NO_LIVE_PROVIDER_NOTE =
@@ -15,7 +20,7 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const origin = searchParams.get('origin') || 'Jakarta';
   const destination = searchParams.get('destination') || '';
-  const fallbackDate = new Date().toISOString().split('T')[0];
+  const fallbackDate = todayInJakarta();
   const dateFrom =
     searchParams.get('dateFrom') || searchParams.get('date') || fallbackDate;
   const dateTo = searchParams.get('dateTo') || dateFrom;
@@ -29,7 +34,7 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const origin = body.origin || 'Jakarta';
     const destination = body.destination || '';
-    const fallbackDate = new Date().toISOString().split('T')[0];
+    const fallbackDate = todayInJakarta();
     const dateFrom = body.dateFrom || body.date || fallbackDate;
     const dateTo = body.dateTo || dateFrom;
     const transportType = body.transportType || 'all';
@@ -61,9 +66,11 @@ async function handleTicketSearch(
   let backendOk = false;
 
   // 1. Panggil backend FastAPI (URL dari BACKEND_URL di sisi server).
+  //    Timeout harus lebih longgar daripada backend: pencarian tiket +
+  //    pengambilan tempat OSM pertama kali bisa butuh 20-40 detik.
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    const timeoutId = setTimeout(() => controller.abort(), 60000);
 
     const res = await fetch(buildBackendUrl('/api/search'), {
       method: 'POST',
@@ -180,6 +187,7 @@ async function handleTicketSearch(
     transports: allTransports,
     comparison_summary: comparisonSummary,
     hotels: backendData?.hotels || [],
+    lodging: backendData?.lodging || [],
     attractions: backendData?.attractions || [],
     culinary: backendData?.culinary || [],
     venues: backendData?.venues || [],

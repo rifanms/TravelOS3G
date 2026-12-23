@@ -92,6 +92,12 @@ class ProviderStatus:
     offer_count: int = 0
     error: Optional[str] = None
     note: str = ""
+    # Observability (Fase 4): jumlah percobaan, status circuit breaker, dan
+    # timeout yang benar-benar dipakai untuk provider ini.
+    attempts: int = 1
+    breaker_state: Optional[str] = None
+    skipped: bool = False
+    timeout_seconds: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -103,6 +109,10 @@ class ProviderStatus:
             "offer_count": self.offer_count,
             "error": self.error,
             "note": self.note,
+            "attempts": self.attempts,
+            "breaker_state": self.breaker_state,
+            "skipped": self.skipped,
+            "timeout_seconds": self.timeout_seconds,
         }
 
 
